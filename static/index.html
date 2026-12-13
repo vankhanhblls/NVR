@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NVR PRO - Hệ Thống Đầu Ghi Camera (Dahua Style)</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+
+<!-- Login Overlay -->
+<div id="loginOverlay" class="login-overlay">
+  <div class="login-box">
+    <div class="login-logo">
+      <span class="badge">NVR</span>
+      <h1>PRO SURVEILLANCE</h1>
+    </div>
+    <div class="form-group">
+      <label>Tài khoản</label>
+      <input id="loginUser" type="text" value="admin" placeholder="admin" />
+    </div>
+    <div class="form-group">
+      <label>Mật khẩu</label>
+      <div class="pw-wrap">
+        <input id="loginPass" type="password" value="admin123" placeholder="••••••" />
+        <button type="button" class="pw-toggle" title="Ẩn/Hiện mật khẩu" onclick="togglePw('loginPass', this)">👁️</button>
+      </div>
+    </div>
+    <div id="loginErr" style="color:#ef4444;font-size:12px;margin-bottom:10px;display:none;"></div>
+    <button class="btn btn-primary" style="width:100%;padding:10px;" onclick="doLogin()">Đăng nhập NVR</button>
+    <p style="text-align:center;color:var(--text-muted);font-size:11px;margin-top:12px;">Mặc định: admin / admin123</p>
+  </div>
+</div>
+
+<!-- Main App Shell -->
+<div class="app-shell">
+  <header class="topbar">
+    <div style="display:flex;align-items:center;gap:24px;">
+      <div class="brand">
+        <span class="brand-tag">NVR PRO</span>
+        <span id="deviceTitle">DHI-NVR5216-PY</span>
+      </div>
+      <nav class="nav-tabs">
+        <div class="nav-tab active" data-tab="live" onclick="switchTab('live')">📺 Trực tiếp</div>
+        <div class="nav-tab" data-tab="playback" onclick="switchTab('playback')">⏪ Xem lại</div>
+        <div class="nav-tab" data-tab="motion-preview" onclick="switchTab('motion-preview')">🎬 Xem trước CĐ</div>
+        <div class="nav-tab" data-tab="events" onclick="switchTab('events')">🔔 Sự kiện <span id="alarmBadge" class="pill pill-red" style="display:none;">0</span></div>
+        <div class="nav-tab" data-tab="settings" onclick="switchTab('settings')">⚙️ Cài đặt</div>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <span id="sysTelemetry" class="pill">CPU: --% | RAM: --%</span>
+      <span id="liveClock" style="font-family:monospace;color:#fff;">--:--:--</span>
+      <span id="currentUser" class="pill">admin</span>
+      <button class="btn btn-sm" onclick="doLogout()">Đăng xuất</button>
+    </div>
+  </header>
+
+  <main class="main-content">
+    <!-- 1. LIVE VIEW -->
+    <section id="tab-live" class="view-section active">
+      <aside class="live-sidebar">
+        <div class="panel-header">
+          <span>Danh sách kênh</span>
+          <button class="btn btn-sm" onclick="loadCameras()">↻</button>
+        </div>
+        <div id="liveCamList" class="cam-list"></div>
+      </aside>
+
+      <div class="live-center">
+        <div class="live-toolbar">
+          <div style="display:flex;gap:6px;align-items:center;">
+            <span style="color:var(--text-muted);font-size:12px;">Chia màn hình:</span>
+            <button class="btn btn-sm" id="gridBtn-1" onclick="setGrid(1)">1x1</button>
+            <button class="btn btn-sm btn-primary" id="gridBtn-4" onclick="setGrid(4)">2x2</button>
+            <button class="btn btn-sm" id="gridBtn-9" onclick="setGrid(9)">3x3</button>
+            <button class="btn btn-sm" id="gridBtn-16" onclick="setGrid(16)">4x4</button>
+            <button class="btn btn-sm" id="fitModeBtn" onclick="toggleVideoFit()" title="Đổi tỷ lệ khung hình">↔ Tỷ lệ: Vừa khung</button>
+            <button class="btn btn-sm" onclick="reloadAllStreams()" title="Tải lại tất cả luồng">↻ Tải lại tất cả</button>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-sm" onclick="snapshotSelected()">📷 Chụp ảnh</button>
+            <button class="btn btn-sm" onclick="toggleFullscreen()">⛶ Toàn màn hình</button>
+          </div>
+        </div>
+        <div id="videoGrid" class="video-grid grid-4"></div>
+      </div>
+
+      <aside class="ptz-panel">
+        <div class="panel-header">Điều khiển PTZ</div>
+        <div class="ptz-section">
+          <div id="ptzTargetName" style="font-size:12px;color:var(--accent);margin-bottom:6px;">Chưa chọn kênh</div>
+          <div class="ptz-pad">
+            <button class="ptz-btn" onclick="sendPtz('up')">↖</button>
+            <button class="ptz-btn" onclick="sendPtz('up')">▲</button>
+            <button class="ptz-btn" onclick="sendPtz('up')">↗</button>
+            <button class="ptz-btn" onclick="sendPtz('left')">◀</button>
+            <button class="ptz-btn" onclick="sendPtz('home')">⌂</button>
+            <button class="ptz-btn" onclick="sendPtz('right')">▶</button>
+            <button class="ptz-btn" onclick="sendPtz('down')">↙</button>
+            <button class="ptz-btn" onclick="sendPtz('down')">▼</button>
+            <button class="ptz-btn" onclick="sendPtz('down')">↘</button>
+          </div>
+          <div style="display:flex;gap:6px;justify-content:center;margin-bottom:10px;">
+            <button class="btn btn-sm" style="flex:1;" onclick="sendPtz('zoom_in')">Zoom +</button>
+            <button class="btn btn-sm" style="flex:1;" onclick="sendPtz('zoom_out')">Zoom -</button>
+          </div>
+          <label style="font-size:11px;color:var(--text-muted);">Tốc độ PTZ: <span id="ptzSpeedVal">5</span></label>
+          <input id="ptzSpeed" type="range" min="1" max="10" value="5" oninput="document.getElementById('ptzSpeedVal').textContent=this.value" />
+        </div>
+        <div class="ptz-section">
+          <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px;">Điểm đặt trước (Presets)</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+            <button class="btn btn-sm" onclick="sendPtz('preset',1)">Preset 1</button>
+            <button class="btn btn-sm" onclick="sendPtz('preset',2)">Preset 2</button>
+            <button class="btn btn-sm" onclick="sendPtz('preset',3)">Preset 3</button>
+            <button class="btn btn-sm" onclick="sendPtz('preset',4)">Preset 4</button>
+          </div>
+        </div>
+        <div class="ptz-section">
+          <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px;">Ảnh chụp gần đây</div>
+          <div id="snapshotPreview" style="font-size:11px;color:var(--text-muted);">Nhấn "Chụp ảnh" để lưu khung hình.</div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- 2. PLAYBACK -->
+    <section id="tab-playback" class="view-section">
+      <div class="playback-wrap">
+        <aside class="playback-left">
+          <h3 style="margin-bottom:12px;font-size:14px;">Tìm kiếm bản ghi</h3>
+          <div class="form-group">
+            <label>Chọn Camera</label>
+            <select id="pbCamera"></select>
+          </div>
+          <div class="form-group cal-wrap">
+            <label>Ngày ghi hình (Bấm để mở lịch)</label>
+            <div style="display:flex;gap:4px;">
+              <input id="pbDate" type="text" readonly style="cursor:pointer;" onclick="togglePbCalendar()" />
+              <button type="button" class="btn btn-sm" onclick="togglePbCalendar()">📅</button>
+            </div>
+            <div id="pbCalPopup" class="cal-popup">
+              <div class="cal-header">
+                <button type="button" class="btn btn-sm" onclick="shiftPbCalMonth(-1)">◀</button>
+                <span id="pbCalTitle">--/--</span>
+                <button type="button" class="btn btn-sm" onclick="shiftPbCalMonth(1)">▶</button>
+              </div>
+              <div id="pbCalGrid" class="cal-grid"></div>
+              <div style="display:flex;justify-content:center;gap:12px;margin-top:8px;font-size:10px;color:var(--text-muted);">
+                <span><span class="cal-dot-green" style="display:inline-block;margin-right:3px;"></span>Có video</span>
+                <span><span class="cal-dot-red" style="display:inline-block;margin-right:3px;"></span>Có chuyển động</span>
+              </div>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Loại bản ghi</label>
+            <select id="pbType">
+              <option value="all">Tất cả</option>
+              <option value="continuous">Ghi liên tục (Xanh)</option>
+              <option value="motion">Chuyển động (Vàng)</option>
+              <option value="alarm">Báo động (Đỏ)</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" style="width:100%;margin-bottom:14px;" onclick="searchRecordings()">🔍 Tìm kiếm</button>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px;">Danh sách tệp (<span id="pbCount">0</span>)</div>
+          <div id="pbFileList" style="display:flex;flex-direction:column;gap:5px;"></div>
+        </aside>
+
+        <div class="playback-main">
+          <div class="playback-stage" id="pbStage">
+            <div style="color:var(--text-muted);">Chọn bản ghi bên trái hoặc trên thanh thời gian 24h để phát lại</div>
+          </div>
+          <div class="timeline-bar">
+            <div class="timeline-controls">
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button class="btn btn-sm" onclick="pbStep(-10)" title="Lùi 10s">⏪ -10s</button>
+                <button class="btn btn-sm btn-primary" id="pbPlayBtn" onclick="pbTogglePlay()">▶ / ⏸</button>
+                <button class="btn btn-sm" onclick="pbStep(10)" title="Tua 10s">+10s ⏩</button>
+                <select id="pbSpeed" style="width:68px;padding:3px 5px;" onchange="pbSetSpeed(this.value)">
+                  <option value="0.5">0.5x</option>
+                  <option value="1" selected>1.0x</option>
+                  <option value="2">2.0x</option>
+                  <option value="4">4.0x</option>
+                </select>
+                <span id="pbClockReadout" class="pill" style="font-family:monospace;color:#fff;">00:00:00</span>
+                <button class="btn btn-sm" onclick="pbJumpEvent(-1)" title="Sự kiện chuyển động/AI trước">⏮ Sự kiện</button>
+                <button class="btn btn-sm" onclick="pbJumpEvent(1)" title="Sự kiện chuyển động/AI tiếp theo">Sự kiện ⏭</button>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <span style="font-size:11px;color:var(--text-muted);">Thu phóng khung giờ:</span>
+                <button class="btn btn-sm" onclick="pbPan(-1)">◀</button>
+                <button class="btn btn-sm btn-primary" id="zoom-1440" onclick="pbSetZoom(1440)">24h</button>
+                <button class="btn btn-sm" id="zoom-360" onclick="pbSetZoom(360)">6h</button>
+                <button class="btn btn-sm" id="zoom-60" onclick="pbSetZoom(60)">1h</button>
+                <button class="btn btn-sm" id="zoom-15" onclick="pbSetZoom(15)">15p</button>
+                <button class="btn btn-sm" onclick="pbPan(1)">▶</button>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+              <div style="display:flex;gap:12px;">
+                <span><span class="dot" style="background:#1e88e5;"></span>Liên tục</span>
+                <span><span class="dot" style="background:#f59e0b;"></span>Chuyển động</span>
+                <span><span class="dot" style="background:#22c55e;"></span>AI Người</span>
+                <span><span class="dot" style="background:#38bdf8;"></span>AI Xe</span>
+              </div>
+              <div id="pbSelectedInfo" style="color:var(--text-muted);">Kéo chuột hoặc cuộn con lăn trên thanh thời gian để tua & phóng to</div>
+            </div>
+            <div id="timelineTrack" class="timeline-track">
+              <div id="timelinePlayhead" class="timeline-playhead" style="left:0%;"></div>
+            </div>
+            <div id="timelineHours" class="timeline-hours"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2.5 MOTION PREVIEW GALLERY -->
+    <section id="tab-motion-preview" class="view-section">
+      <div style="flex:1;padding:18px 22px;overflow-y:auto;">
+        <div class="card">
+          <div class="card-title">
+            <span>🎬 Cảnh báo & Xem trước Chuyển động / AI (Người, Xe) <span id="mpRetentionBadge" class="pill pill-green" style="margin-left:8px;">Lưu 7 ngày</span></span>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <select id="mpCamera" style="width:180px;" onchange="loadMotionPreviews()"><option value="">Tất cả Camera</option></select>
+              <select id="mpType" style="width:160px;" onchange="loadMotionPreviews()">
+                <option value="all">Tất cả đối tượng</option>
+                <option value="ai_person">AI Người (Person)</option>
+                <option value="ai_vehicle">AI Xe cộ (Vehicle)</option>
+                <option value="ai_animal">Chuyển động khác</option>
+              </select>
+              <button class="btn btn-sm btn-primary" onclick="loadMotionPreviews()">↻ Làm mới</button>
+            </div>
+          </div>
+          <div id="motionPreviewGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. EVENTS -->
+    <section id="tab-events" class="view-section">
+      <div style="flex:1;padding:18px 22px;overflow-y:auto;">
+        <div class="card">
+          <div class="card-title">
+            <span>Nhật ký Sự kiện & Cảnh báo (Events / Alarms)</span>
+            <div style="display:flex;gap:8px;">
+              <select id="eventFilter" style="width:180px;" onchange="loadEvents()">
+                <option value="all">Tất cả sự kiện</option>
+                <option value="ai_person">AI Phát hiện Người</option>
+                <option value="ai_vehicle">AI Phát hiện Xe cộ</option>
+                <option value="ai_animal">AI Chuyển động / Khác</option>
+                <option value="security">Cảnh báo Bảo mật</option>
+                <option value="storage">Lưu trữ / Ổ cứng</option>
+                <option value="camera">Camera</option>
+                <option value="ptz">PTZ</option>
+                <option value="auth">Đăng nhập</option>
+              </select>
+              <button class="btn btn-sm" onclick="loadEvents()">↻ Làm mới</button>
+              <button class="btn btn-sm btn-primary" onclick="ackAllEvents()">✓ Xác nhận tất cả</button>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Thời gian</th><th>Kênh / Nguồn</th><th>Loại</th><th>Mức độ</th><th>Nội dung</th><th>Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody id="eventsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. SETTINGS -->
+    <section id="tab-settings" class="view-section">
+      <div class="settings-wrap">
+        <aside class="settings-nav">
+          <div class="snav-item active" data-pane="s-cameras" onclick="switchSettingPane('s-cameras')">🎥 Quản lý Camera</div>
+          <div class="snav-item" data-pane="s-recconfig" onclick="switchSettingPane('s-recconfig')">🎬 Cấu hình Ghi hình</div>
+          <div class="snav-item" data-pane="s-ai" onclick="switchSettingPane('s-ai')">🤖 AI Phát hiện (Người / Xe)</div>
+          <div class="snav-item" data-pane="s-storage" onclick="switchSettingPane('s-storage')">💾 Lưu trữ & Ổ cứng (Linux)</div>
+          <div class="snav-item" data-pane="s-p2p" onclick="switchSettingPane('s-p2p')">🌐 Truyền dẫn P2P (WebRTC)</div>
+          <div class="snav-item" data-pane="s-schedule" onclick="switchSettingPane('s-schedule')">📅 Lịch ghi hình</div>
+          <div class="snav-item" data-pane="s-system" onclick="switchSettingPane('s-system')">🖥️ Hệ thống & Tài khoản</div>
+        </aside>
+
+        <div class="settings-body">
+          <!-- Pane 1: Camera Management -->
+          <div id="s-cameras" class="settings-pane active">
+            <div class="card">
+              <div class="card-title">
+                <span>Danh sách Camera IP / RTSP / ONVIF</span>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn btn-sm" onclick="scanOnvif()">📡 Quét ONVIF LAN</button>
+                  <button class="btn btn-sm btn-primary" onclick="openCamModal()">+ Thêm Camera</button>
+                </div>
+              </div>
+              <div id="onvifResults" style="display:none;margin-bottom:12px;padding:10px;background:var(--bg-dark);border:1px solid var(--accent);border-radius:4px;"></div>
+              <table>
+                <thead>
+                  <tr><th>Kênh</th><th>Tên Camera</th><th>Trạng thái</th><th>Giao thức</th><th>Chế độ ghi</th><th>Thông số</th><th>Thao tác</th></tr>
+                </thead>
+                <tbody id="settingsCamBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Pane 1.5: Recording Configuration -->
+          <div id="s-recconfig" class="settings-pane">
+            <div class="card">
+              <div class="card-title">
+                <span>🎬 Cấu hình Ghi hình chi tiết theo Camera</span>
+                <select id="recCfgCam" style="width:240px;" onchange="loadRecordConfigForm()"></select>
+              </div>
+              <div class="grid-3">
+                <div class="form-group">
+                  <label>Chế độ ghi hình</label>
+                  <select id="rcMode">
+                    <option value="continuous">Ghi liên tục (24/7)</option>
+                    <option value="motion">Ghi theo chuyển động (Motion)</option>
+                    <option value="schedule">Ghi theo lịch (Schedule)</option>
+                    <option value="manual">Ghi thủ công (Manual)</option>
+                    <option value="off">Tắt ghi hình (Off)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Độ phân giải</label>
+                  <select id="rcRes">
+                    <option value="3840x2160">4K (3840x2160)</option>
+                    <option value="2560x1440">2K (2560x1440)</option>
+                    <option value="1920x1080">1080P (1920x1080)</option>
+                    <option value="1280x720">720P (1280x720)</option>
+                  </select>
+                </div>
+                <div class="form-group"><label>Khung hình (FPS)</label><input id="rcFps" type="number" min="1" max="60" value="25" /></div>
+                <div class="form-group"><label>Bitrate (kbps)</label><input id="rcBitrate" type="number" min="256" max="16384" value="2048" /></div>
+                <div class="form-group"><label>Thời lượng mỗi tệp (giây)</label><input id="rcSegSec" type="number" min="30" max="3600" value="300" /></div>
+                <div class="form-group">
+                  <label>Ghi âm thanh (Audio)</label>
+                  <select id="rcAudio"><option value="1">Bật (AAC)</option><option value="0">Tắt</option></select>
+                </div>
+                <div class="form-group"><label>Ghi trước sự kiện (Pre-record giây)</label><input id="rcPre" type="number" min="0" max="30" value="5" /></div>
+                <div class="form-group"><label>Ghi sau sự kiện (Post-record giây)</label><input id="rcPost" type="number" min="0" max="120" value="10" /></div>
+                <div class="form-group"><label>Độ nhạy chuyển động (%)</label><input id="rcMotion" type="number" min="1" max="100" value="60" /></div>
+                <div class="form-group">
+                  <label>Chuẩn nén ghi hình (Video Codec)</label>
+                  <select id="rcCodec">
+                    <option value="h265">H.265 / HEVC (Siêu nén - Tiết kiệm ~50% ổ cứng)</option>
+                    <option value="h264">H.264 / AVC (Nén chuẩn - Tương thích cao)</option>
+                    <option value="copy">Copy gốc (Không nén lại - Nhẹ CPU nhất)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Mức nén CRF (18=Nét nhất, 28=Tiết kiệm, 32=Siêu nén)</label>
+                  <select id="rcCrf">
+                    <option value="18">18 - Chất lượng rất cao</option>
+                    <option value="23">23 - Cân bằng (Chuẩn)</option>
+                    <option value="28" selected>28 - Tiết kiệm dung lượng</option>
+                    <option value="32">32 - Siêu nén (Lưu dài ngày)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Tốc độ nén CPU (Preset)</label>
+                  <select id="rcPreset">
+                    <option value="ultrafast">Ultrafast (Nhẹ CPU nhất)</option>
+                    <option value="veryfast" selected>Veryfast (Khuyên dùng NVR)</option>
+                    <option value="fast">Fast (Nén chặt hơn)</option>
+                    <option value="medium">Medium (Nén tối đa)</option>
+                  </select>
+                </div>
+              </div>
+              <button class="btn btn-primary" onclick="saveRecordConfig()">💾 Lưu cấu hình & nén ghi hình</button>
+            </div>
+          </div>
+
+          <!-- Pane 1.6: AI SMD Plus (Person / Vehicle / Intrusion) -->
+          <div id="s-ai" class="settings-pane">
+            <div class="card">
+              <div class="card-title">
+                <span>🤖 AI Phát hiện Thông minh (SMD Plus: Người / Xe / Vùng xâm nhập)</span>
+                <select id="aiCfgCam" style="width:240px;" onchange="loadAiConfigForm()"></select>
+              </div>
+              <p style="color:var(--text-muted);font-size:12px;margin-bottom:14px;">
+                Phân tích khung hình trực tiếp, khoanh vùng đối tượng (Xanh lá = Người, Xanh dương = Xe cộ, Vàng = Động vật/Khác), tự động chụp ảnh bằng chứng và gửi cảnh báo khi có xâm nhập vùng giám sát.
+              </p>
+              <div class="grid-3">
+                <div class="form-group">
+                  <label>Trạng thái AI SMD Plus</label>
+                  <select id="aiEnabled"><option value="1">Bật phân tích AI</option><option value="0">Tắt</option></select>
+                </div>
+                <div class="form-group">
+                  <label>Phát hiện Người (Person)</label>
+                  <select id="aiPerson"><option value="1">Bật</option><option value="0">Tắt</option></select>
+                </div>
+                <div class="form-group">
+                  <label>Phát hiện Xe cộ (Vehicle)</label>
+                  <select id="aiVehicle"><option value="1">Bật</option><option value="0">Tắt</option></select>
+                </div>
+                <div class="form-group">
+                  <label>Phát hiện Động vật / Chuyển động khác</label>
+                  <select id="aiAnimal"><option value="1">Bật</option><option value="0">Tắt</option></select>
+                </div>
+                <div class="form-group"><label>Độ nhạy phát hiện (%)</label><input id="aiSens" type="number" min="10" max="100" value="60" /></div>
+                <div class="form-group"><label>Giãn cách cảnh báo (Cooldown giây)</label><input id="aiCooldown" type="number" min="5" max="300" value="15" /></div>
+                <div class="form-group">
+                  <label>Lọc nhiễu Gió / Lá cây (Gaussian Blur)</label>
+                  <select id="aiAntiWind"><option value="1">Bật chống gió/lá cây</option><option value="0">Tắt</option></select>
+                </div>
+                <div class="form-group"><label>Kích thước vật thể tối thiểu (% - bỏ qua ruồi/muỗi)</label><input id="aiMinArea" type="number" step="0.5" min="0.5" max="30" value="2.5" /></div>
+                <div class="form-group"><label>Số khung hình liên tiếp (bỏ qua côn trùng bay qua)</label><input id="aiMinFrames" type="number" min="1" max="10" value="3" /></div>
+                <div class="form-group"><label>Thời gian lưu Xem trước Chuyển động (ngày)</label><input id="aiPreviewDays" type="number" min="1" max="90" value="7" /></div>
+              </div>
+              <div style="font-size:12px;color:var(--text-muted);margin:8px 0 6px;">Vùng giám sát xâm nhập (Intrusion Zone theo % khung hình 0 - 100):</div>
+              <div class="grid-4-cards" style="margin-bottom:12px;">
+                <div class="form-group"><label>Trái (X1 %)</label><input id="aiZx1" type="number" min="0" max="95" value="10" /></div>
+                <div class="form-group"><label>Trên (Y1 %)</label><input id="aiZy1" type="number" min="0" max="95" value="15" /></div>
+                <div class="form-group"><label>Phải (X2 %)</label><input id="aiZx2" type="number" min="5" max="100" value="90" /></div>
+                <div class="form-group"><label>Dưới (Y2 %)</label><input id="aiZy2" type="number" min="5" max="100" value="90" /></div>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin:12px 0 6px;flex-wrap:wrap;gap:6px;">
+                <span style="font-size:12px;color:var(--text-muted);">📅 Lịch kích hoạt phát hiện chuyển động / AI theo khung giờ (Xanh lá = Bật, Xám = Tắt):</span>
+                <div style="display:flex;gap:5px;">
+                  <button type="button" class="btn btn-sm" onclick="applyAiSchedPreset('all')">24/7</button>
+                  <button type="button" class="btn btn-sm" onclick="applyAiSchedPreset('night')">Chỉ ban đêm (18h-06h)</button>
+                  <button type="button" class="btn btn-sm" onclick="applyAiSchedPreset('offhours')">Ngoài giờ HC</button>
+                  <button type="button" class="btn btn-sm" onclick="applyAiSchedPreset('none')">Tắt hết</button>
+                </div>
+              </div>
+              <div id="aiSchedGrid" style="margin-bottom:14px;"></div>
+              <button class="btn btn-primary" onclick="saveAiConfig()">💾 Lưu cấu hình & lịch AI</button>
+            </div>
+          </div>
+
+          <!-- Pane 2: Storage & Linux Hard Drives -->
+          <div id="s-storage" class="settings-pane">
+            <div class="card">
+              <div class="card-title">
+                <span>💿 Danh sách Ổ cứng Hệ thống (<span id="diskOsLabel">Linux/OS</span>)</span>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn btn-sm" onclick="openFolderBrowser()">📂 Duyệt & Tạo thư mục lưu trữ</button>
+                  <button class="btn btn-sm btn-primary" onclick="loadStorageData()">↻ Quét lại ổ cứng</button>
+                </div>
+              </div>
+              <p style="color:var(--text-muted);font-size:12px;margin-bottom:10px;">
+                Tự động nhận diện ổ cứng vật lý & phân vùng qua <code>lsblk</code> (Linux) và <code>psutil</code>. Chọn ổ đã mount để tạo thư mục lưu trữ NVR.
+              </p>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Thiết bị (Device)</th><th>Model / Loại</th><th>Định dạng</th><th>Mountpoint</th>
+                    <th>Dung lượng sử dụng</th><th>Quyền ghi</th><th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="disksTableBody"></tbody>
+              </table>
+            </div>
+
+            <div class="card">
+              <div class="card-title">
+                <span>📁 Kho lưu trữ NVR (Storage Pools)</span>
+              </div>
+              <table>
+                <thead>
+                  <tr><th>Tên Pool</th><th>Đường dẫn thư mục</th><th>Dung lượng</th><th>Giới hạn / Ghi đè</th><th>Trạng thái</th><th>Thao tác</th></tr>
+                </thead>
+                <tbody id="poolsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Pane 2.5: P2P (WebRTC / Cloud SN) -->
+          <div id="s-p2p" class="settings-pane">
+            <div class="card">
+              <div class="card-title">
+                <span>🌐 Cấu hình Truyền dẫn P2P (WebRTC / NAT Traversal)</span>
+                <span id="p2pStatusBadge" class="pill pill-green">Online (NAT Ready)</span>
+              </div>
+              <p style="color:var(--text-muted);font-size:12px;margin-bottom:14px;">
+                Cho phép kết nối ngang hàng P2P (WebRTC Signaling qua WebSocket <code>/ws/p2p/&lt;SN&gt;</code> + STUN/TURN) không cần mở Port Router, tương tự Dahua P2P / DMSS.
+              </p>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Trạng thái P2P</label>
+                  <select id="p2pEnabled"><option value="true">Bật (Enable P2P)</option><option value="false">Tắt (Disable)</option></select>
+                </div>
+                <div class="form-group">
+                  <label>Số Serial NVR (Device SN / P2P ID)</label>
+                  <input id="p2pSn" readonly style="font-family:monospace;color:#38bdf8;font-weight:700;" />
+                </div>
+                <div class="form-group">
+                  <label>Mã xác thực truy cập (Access Code)</label>
+                  <div class="pw-wrap">
+                    <input id="p2pAccessCode" type="password" />
+                    <button type="button" class="pw-toggle" title="Ẩn/Hiện mã" onclick="togglePw('p2pAccessCode', this)">👁️</button>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>STUN Server (Vượt NAT)</label>
+                  <input id="p2pStun" placeholder="stun:stun.l.google.com:19302" />
+                </div>
+                <div class="form-group">
+                  <label>TURN Server (Tùy chọn cho mạng 4G/CGNAT)</label>
+                  <input id="p2pTurn" placeholder="turn:user:pass@turn.example.com:3478" />
+                </div>
+                <div class="form-group">
+                  <label>Thiết bị P2P đang kết nối</label>
+                  <input id="p2pPeers" readonly value="0" />
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:8px;">
+                <button class="btn btn-primary" onclick="saveP2pConfig()">💾 Lưu cấu hình P2P</button>
+                <button class="btn btn-success" onclick="testP2pWebRtc()">⚡ Kiểm tra kết nối P2P WebRTC (STUN)</button>
+              </div>
+              <div id="p2pTestLog" style="margin-top:12px;padding:10px;background:var(--bg-dark);border:1px solid var(--border);border-radius:4px;font-family:monospace;font-size:11px;display:none;"></div>
+            </div>
+          </div>
+
+          <!-- Pane 3: Recording Schedule -->
+          <div id="s-schedule" class="settings-pane">
+            <div class="card">
+              <div class="card-title">
+                <span>Lịch ghi hình 24/7 (Nhấn ô để đổi: Liên tục → Chuyển động → Tắt)</span>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <select id="schedCamera" style="width:200px;" onchange="loadSchedule()"></select>
+                  <button class="btn btn-sm btn-primary" onclick="saveSchedule()">💾 Lưu lịch</button>
+                </div>
+              </div>
+              <div id="schedContainer"></div>
+            </div>
+          </div>
+
+          <!-- Pane 4: System & Users -->
+          <div id="s-system" class="settings-pane">
+            <div class="grid-4-cards" id="sysStatsCards"></div>
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-title">Cài đặt chung NVR</div>
+                <div class="form-group"><label>Tên đầu ghi (Device Name)</label><input id="setDeviceName" /></div>
+                <div class="form-group"><label>Thời lượng mỗi tệp ghi (giây)</label><input id="setSegDur" type="number" /></div>
+                <div class="form-group"><label>Số ngày lưu giữ tối đa</label><input id="setRetention" type="number" /></div>
+                <button class="btn btn-primary" onclick="saveSystemSettings()">Lưu cài đặt</button>
+                <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
+                <div class="form-group">
+                  <label>FFmpeg Engine (Tự động dò trên Windows & Linux)</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="setFfmpegPath" placeholder="Tự động dò hoặc nhập đường dẫn ffmpeg..." />
+                    <button class="btn btn-sm btn-primary" onclick="redetectFfmpeg()">🔍 Dò tự động</button>
+                  </div>
+                  <div id="ffmpegVerInfo" style="font-size:11px;color:var(--text-muted);margin-top:4px;"></div>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-title">Giao diện mạng (Network)</div>
+                <table>
+                  <thead><tr><th>Interface</th><th>IP Address</th><th>Netmask</th></tr></thead>
+                  <tbody id="netIfacesBody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-title">
+                <span>Quản lý Tài khoản (Users)</span>
+                <button class="btn btn-sm btn-primary" onclick="openUserModal()">+ Thêm tài khoản</button>
+              </div>
+              <table>
+                <thead><tr><th>Username</th><th>Họ tên</th><th>Vai trò</th><th>Số quyền</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead>
+                <tbody id="usersTableBody"></tbody>
+              </table>
+            </div>
+            <div class="card">
+              <div class="card-title">
+                <span>🛡️ Ma trận Phân quyền Tài khoản (RBAC Permission Matrix)</span>
+                <button class="btn btn-sm" onclick="loadRbacMatrix()">↻ Tải lại ma trận</button>
+              </div>
+              <p style="color:var(--text-muted);font-size:12px;margin-bottom:10px;">
+                Tích chọn quyền cụ thể cho từng tài khoản và bấm <b>Lưu</b>. Mọi API Backend đều ràng buộc chặt theo ma trận này (trả về lỗi 403 nếu không đủ quyền).
+              </p>
+              <div id="rbacMatrixContainer" style="overflow-x:auto;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Modal: Add/Edit Camera -->
+<div id="camModal" class="modal-backdrop">
+  <div class="modal" style="width:620px;">
+    <h3 id="camModalTitle" style="margin-bottom:14px;">Thêm Camera mới</h3>
+    <input type="hidden" id="editCamId" />
+    <input type="hidden" id="fCamXaddr" />
+    <div class="grid-2">
+      <div class="form-group"><label>Số kênh (Channel)</label><input id="fCamCh" type="number" min="1" max="64" value="5" /></div>
+      <div class="form-group"><label>Tên Camera</label><input id="fCamName" placeholder="CH05 - Sân Sau" /></div>
+      <div class="form-group">
+        <label>Giao thức / Loại Camera</label>
+        <select id="fCamProto" onchange="onProtoChange()">
+          <option value="ONVIF">ONVIF (Dò IP → Lấy RTSP)</option>
+          <option value="RTSP">RTSP (Camera IP chuẩn)</option>
+          <option value="P2P">P2P (UID / Cloud Serial Number)</option>
+          <option value="HTTP_MJPEG">HTTP MJPEG (Không qua RTSP)</option>
+          <option value="HTTP_SNAPSHOT">HTTP Snapshot JPEG (Không qua RTSP)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Chế độ ghi hình</label>
+        <select id="fCamRec"><option value="continuous">Ghi liên tục</option><option value="motion">Theo chuyển động</option><option value="off">Tắt ghi</option></select>
+      </div>
+      <div class="form-group"><label>IP Camera</label><input id="fCamIp" placeholder="192.168.1.105" /></div>
+      <div class="form-group"><label>Port (RTSP: 554 / HTTP: 80)</label><input id="fCamPort" type="number" value="554" /></div>
+      <div class="form-group"><label>Tài khoản Camera (Username)</label><input id="fCamUser" value="admin" placeholder="admin" /></div>
+      <div class="form-group">
+        <label>Mật khẩu Camera (Password - Mã hóa AES/SHA)</label>
+        <div class="pw-wrap">
+          <input id="fCamPass" type="password" placeholder="Để trống nếu giữ nguyên mật khẩu cũ..." />
+          <button type="button" class="pw-toggle" title="Ẩn/Hiện mật khẩu" onclick="togglePw('fCamPass', this)">👁️</button>
+        </div>
+      </div>
+    </div>
+    <div id="p2pUidGroup" class="form-group" style="display:none;">
+      <label>P2P UID / Serial Number Camera (VD: DAHUA-P2P-889900)</label>
+      <input id="fCamP2pUid" placeholder="Nhập mã P2P UID / Cloud ID của camera..." />
+    </div>
+    <div class="form-group">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+        <label style="margin:0;">Đường dẫn luồng (RTSP / HTTP URL)</label>
+        <button type="button" class="btn btn-sm btn-primary" onclick="probeModalStream()">🔍 Dò & Lấy RTSP / URL tự động</button>
+      </div>
+      <input id="fCamUrl" placeholder="Nhập IP + Tài khoản/Mật khẩu rồi bấm 'Dò & Lấy RTSP' hoặc dán URL trực tiếp" />
+      <div id="probeHint" style="font-size:11px;color:var(--text-muted);margin-top:4px;display:none;"></div>
+      <select id="probeCandidates" style="margin-top:6px;display:none;" onchange="if(this.value) document.getElementById('fCamUrl').value=this.value;"></select>
+    </div>
+    <div class="grid-2">
+      <div class="form-group"><label>Độ phân giải</label><input id="fCamRes" value="1920x1080" /></div>
+      <div class="form-group"><label>Hỗ trợ PTZ</label><select id="fCamPtz"><option value="0">Không</option><option value="1">Có</option></select></div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+      <button class="btn" onclick="closeModal('camModal')">Hủy</button>
+      <button class="btn btn-primary" onclick="saveCamera()">Lưu Camera</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Browse & Create Storage Directory -->
+<div id="storageModal" class="modal-backdrop">
+  <div class="modal">
+    <h3 style="margin-bottom:10px;">📂 Tạo thư mục lưu trữ NVR trên ổ cứng</h3>
+    <div style="display:flex;gap:6px;margin-bottom:8px;">
+      <input id="browsePathInput" readonly />
+      <button class="btn btn-sm" onclick="browseParent()">⬆ Lên</button>
+    </div>
+    <div id="dirBrowserList" class="dir-list"></div>
+    <div class="grid-2">
+      <div class="form-group"><label>Tên thư mục mới cần tạo</label><input id="newFolderName" value="nvr_recordings" placeholder="nvr_recordings" /></div>
+      <div class="form-group"><label>Tên Kho lưu trữ (Pool Name)</label><input id="newPoolName" value="HDD Storage 1" /></div>
+      <div class="form-group"><label>Giới hạn dung lượng (%)</label><input id="newPoolQuota" type="number" min="50" max="98" value="90" /></div>
+      <div class="form-group">
+        <label>Khi đầy ổ cứng</label>
+        <select id="newPoolPolicy"><option value="overwrite">Tự động ghi đè tệp cũ nhất (FIFO)</option><option value="stop">Dừng ghi hình</option></select>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+      <button class="btn" onclick="closeModal('storageModal')">Hủy</button>
+      <button class="btn btn-success" onclick="createStorageDirAndPool()">✓ Tạo thư mục & Kích hoạt lưu trữ</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: Add User -->
+<div id="userModal" class="modal-backdrop">
+  <div class="modal" style="width:400px;">
+    <h3 style="margin-bottom:12px;">Thêm tài khoản mới</h3>
+    <div class="form-group"><label>Username</label><input id="fUserName" /></div>
+    <div class="form-group">
+      <label>Mật khẩu</label>
+      <div class="pw-wrap">
+        <input id="fUserPass" type="password" placeholder="Nhập mật khẩu tài khoản..." />
+        <button type="button" class="pw-toggle" title="Ẩn/Hiện mật khẩu" onclick="togglePw('fUserPass', this)">👁️</button>
+      </div>
+    </div>
+    <div class="form-group"><label>Họ tên</label><input id="fUserFull" /></div>
+    <div class="form-group"><label>Quyền</label><select id="fUserRole"><option value="operator">Operator</option><option value="viewer">Viewer</option><option value="admin">Admin</option></select></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" onclick="closeModal('userModal')">Hủy</button>
+      <button class="btn btn-primary" onclick="saveUser()">Tạo</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="/static/js/app.js"></script>
+</body>
+</html>

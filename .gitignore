@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# NVR Runtime Data & Secrets (NEVER commit to GitHub!)
+data/nvr.db
+data/nvr.db-wal
+data/nvr.db-shm
+data/.nvr_secret.key
+data/recordings/
+data/snapshots/
+
+# iOS Build Artifacts
+ios_app/build/
+ios_app/Payload/
+ios_app/*.xcodeproj/
+ios_app/*.ipa
+.DS_Store
