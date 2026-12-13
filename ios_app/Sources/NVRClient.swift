@@ -18,9 +18,23 @@ struct NVRCamera: Identifiable, Codable {
     }
 }
 
+struct NVRRecording: Identifiable, Codable {
+    let id: Int
+    let camera_id: Int
+    let channel: Int
+    let camera_name: String?
+    let file_path: String
+    let start_time: String
+    let end_time: String
+    let duration_sec: Int
+    let file_size: Int
+    let record_type: String
+}
+
 struct NVREvent: Identifiable, Codable {
     let id: Int
     let timestamp: String
+    let camera_id: Int?
     let camera_name: String?
     let event_type: String
     let severity: String
@@ -33,24 +47,42 @@ class NVRClient: ObservableObject {
     @AppStorage("nvr_server_url") var serverURL: String = "http://192.168.1.100:8000"
     @AppStorage("nvr_p2p_sn") var p2pSN: String = ""
     @AppStorage("nvr_use_p2p") var useP2P: Bool = true
+    @AppStorage("nvr_faceid_enabled") var faceIDEnabled: Bool = true
     @AppStorage("nvr_token") var token: String = ""
     @AppStorage("nvr_username") var username: String = "admin"
 
     @Published var isLoggedIn: Bool = false
     @Published var p2pConnected: Bool = false
     @Published var cameras: [NVRCamera] = []
+    @Published var recordings: [NVRRecording] = []
     @Published var previews: [NVREvent] = []
     @Published var events: [NVREvent] = []
     @Published var errorMessage: String = ""
+    @Published var toastMessage: String = ""
 
     private var p2pSocket: URLSessionWebSocketTask?
 
     init() {
-        self.isLoggedIn = !token.isEmpty
+        // If Face ID is enabled and token exists, require Face ID on LoginView instead of auto-bypassing
+        self.isLoggedIn = !token.isEmpty && !faceIDEnabled
     }
+
+    var hasSavedSession: Bool { !token.isEmpty }
 
     var cleanBaseURL: String {
         serverURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    func unlockWithFaceID() async {
+        guard hasSavedSession else { return }
+        let ok = await BiometricAuth.authenticate(reason: "Mở khóa NVR Pro bằng Face ID")
+        if ok {
+            self.isLoggedIn = true
+            if self.useP2P { self.connectP2PSignaling() }
+            await fetchCameras()
+        } else {
+            self.errorMessage = "Xác thực Face ID thất bại"
+        }
     }
 
     func connectP2PSignaling() {
@@ -149,8 +181,19 @@ class NVRClient: ObservableObject {
         } catch {}
     }
 
+    func fetchRecordings(cameraId: Int, date: String) async {
+        guard let req = authedRequest("/api/recordings?camera_id=\(cameraId)&date=\(date)") else { return }
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            struct Res: Codable { let recordings: [NVRRecording] }
+            if let decoded = try? JSONDecoder().decode(Res.self, from: data) {
+                self.recordings = decoded.recordings
+            }
+        } catch {}
+    }
+
     func fetchMotionPreviews() async {
-        guard let req = authedRequest("/api/motion-previews?limit=40") else { return }
+        guard let req = authedRequest("/api/motion-previews?limit=50") else { return }
         do {
             let (data, _) = try await URLSession.shared.data(for: req)
             struct Res: Codable { let previews: [NVREvent] }
@@ -161,7 +204,7 @@ class NVRClient: ObservableObject {
     }
 
     func fetchEvents() async {
-        guard let req = authedRequest("/api/events?limit=60") else { return }
+        guard let req = authedRequest("/api/events?limit=80") else { return }
         do {
             let (data, _) = try await URLSession.shared.data(for: req)
             struct Res: Codable { let events: [NVREvent] }
@@ -169,6 +212,12 @@ class NVRClient: ObservableObject {
                 self.events = decoded.events
             }
         } catch {}
+    }
+
+    func ackAllEvents() async {
+        guard let req = authedRequest("/api/events/ack-all", method: "POST") else { return }
+        _ = try? await URLSession.shared.data(for: req)
+        await fetchEvents()
     }
 
     func sendPTZ(cameraId: Int, action: String) async {
@@ -181,8 +230,24 @@ class NVRClient: ObservableObject {
         _ = try? await URLSession.shared.data(for: req)
     }
 
+    func toggleManualRecord(cameraId: Int) async {
+        guard let req = authedRequest("/api/cameras/\(cameraId)/manual-record", method: "POST") else { return }
+        _ = try? await URLSession.shared.data(for: req)
+        await fetchCameras()
+    }
+
+    func rebootCamera(cameraId: Int) async {
+        guard let req = authedRequest("/api/cameras/\(cameraId)/reboot", method: "POST") else { return }
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
     func liveStreamURL(cameraId: Int) -> URL? {
         URL(string: "\(cleanBaseURL)/api/stream/\(cameraId)?token=\(token)")
+    }
+
+    /// Raw H.265/H.264 MP4 stream so iPhone decodes H.265/H.264 natively in hardware (0% server CPU)
+    func recordingHardwareURL(recId: Int) -> URL? {
+        URL(string: "\(cleanBaseURL)/api/recordings/\(recId)/media?token=\(token)&download=1")
     }
 
     func snapshotURL(_ path: String?) -> URL? {
@@ -190,4 +255,3 @@ class NVRClient: ObservableObject {
         return URL(string: "\(cleanBaseURL)\(p)")
     }
 }
-
