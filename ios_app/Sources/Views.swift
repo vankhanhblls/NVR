@@ -313,6 +313,19 @@ struct PlaybackScreen: View {
                 }
                 .padding(.horizontal, 12)
 
+                HStack(spacing: 12) {
+                    HStack(spacing: 4) {
+                        Circle().fill(api.videoDays.contains(dateString) ? Color.green : Color.gray.opacity(0.4)).frame(width: 8, height: 8)
+                        Text(api.videoDays.contains(dateString) ? "Ngày có video" : "Chưa có video").font(.caption2).foregroundColor(.gray)
+                    }
+                    HStack(spacing: 4) {
+                        Circle().fill(api.motionDays.contains(dateString) ? Color.red : Color.gray.opacity(0.4)).frame(width: 8, height: 8)
+                        Text(api.motionDays.contains(dateString) ? "Có chuyển động/AI" : "Không có CĐ").font(.caption2).foregroundColor(.gray)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+
                 List(api.recordings) { rec in
                     Button(action: { activeRec = rec }) {
                         HStack {

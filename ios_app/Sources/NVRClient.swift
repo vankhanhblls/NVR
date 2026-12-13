@@ -55,6 +55,8 @@ class NVRClient: ObservableObject {
     @Published var p2pConnected: Bool = false
     @Published var cameras: [NVRCamera] = []
     @Published var recordings: [NVRRecording] = []
+    @Published var videoDays: Set<String> = []
+    @Published var motionDays: Set<String> = []
     @Published var previews: [NVREvent] = []
     @Published var events: [NVREvent] = []
     @Published var errorMessage: String = ""
@@ -182,6 +184,16 @@ class NVRClient: ObservableObject {
     }
 
     func fetchRecordings(cameraId: Int, date: String) async {
+        let month = String(date.prefix(7))
+        if let calReq = authedRequest("/api/recordings/calendar?camera_id=\(cameraId)&month=\(month)") {
+            if let (calData, _) = try? await URLSession.shared.data(for: calReq) {
+                struct CalRes: Codable { let video_days: [String]; let motion_days: [String] }
+                if let c = try? JSONDecoder().decode(CalRes.self, from: calData) {
+                    self.videoDays = Set(c.video_days)
+                    self.motionDays = Set(c.motion_days)
+                }
+            }
+        }
         guard let req = authedRequest("/api/recordings?camera_id=\(cameraId)&date=\(date)") else { return }
         do {
             let (data, _) = try await URLSession.shared.data(for: req)
