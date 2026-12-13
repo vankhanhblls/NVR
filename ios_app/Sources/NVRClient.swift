@@ -190,3 +190,4 @@ class NVRClient: ObservableObject {
         return URL(string: "\(cleanBaseURL)\(p)")
     }
 }
+
