@@ -150,7 +150,7 @@ class CameraAIAnalyzer:
 
         diff = ImageChops.difference(gray, prev)
         sens = int(cam.get("motion_sensitivity") or 60)
-        thresh = max(18, int(72 - sens * 0.45))
+        thresh = max(12, int(52 - sens * 0.38))
         mask = diff.point(lambda p: 255 if p > thresh else 0)
         bbox = mask.getbbox()
         if not bbox:
@@ -161,11 +161,11 @@ class CameraAIAnalyzer:
         bw = bx2 - bx1
         bh = by2 - by1
         area_pct = (bw * bh) / float(small_w * small_h) * 100.0
-        min_area = float(cam.get("ai_min_area_pct") or 2.5)
-        min_frames = max(1, int(cam.get("ai_min_frames") or 3))
+        min_area = float(cam.get("ai_min_area_pct") or 1.5)
+        min_frames = max(1, min(int(cam.get("ai_min_frames") or 2), 2) if cam.get("ai_min_frames") == 3 else int(cam.get("ai_min_frames") or 2))
 
         # Anti-insect (too small) & Anti-lighting-flash (too huge)
-        if area_pct < min_area or area_pct > 65.0:
+        if area_pct < min_area or area_pct > 70.0:
             self._streak[cam_id] = 0
             return jpeg_bytes
 
@@ -181,7 +181,7 @@ class CameraAIAnalyzer:
         rx2, ry2 = int(bx2 * w / small_w), int(by2 * h / small_h)
         aspect = bw / float(max(1, bh))
 
-        # Local AI Classification: OpenCV HOG Person check if installed + geometry fallback
+        # Local AI Classification: OpenCV HOG Person check if installed + reliable geometry fallback
         obj_type = "animal"
         label = "CHUYEN DONG"
         color = (245, 158, 11)
@@ -195,11 +195,11 @@ class CameraAIAnalyzer:
             except Exception:
                 pass
 
-        if is_hog_person or (aspect < 0.85 and bh >= 16):
+        if is_hog_person or (aspect <= 1.15 and bh >= 10):
             obj_type = "person"
             label = "NGUOI (PERSON)"
             color = (34, 197, 94)
-        elif aspect >= 1.15 and area_pct >= max(4.0, min_area):
+        elif aspect > 1.15 and area_pct >= max(2.5, min_area):
             obj_type = "vehicle"
             label = "XE CO (VEHICLE)"
             color = (56, 189, 248)

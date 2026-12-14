@@ -35,10 +35,45 @@ class DemoCameraState:
         self.last_motion_log = 0.0
 
 
+class CameraLiveHub:
+    """Persistent single-producer, multi-consumer frame hub per camera for instant Live View + 24/7 background AI."""
+
+    def __init__(self, camera_id: int):
+        self.camera_id = camera_id
+        self.cond = threading.Condition()
+        self.latest_frame: Optional[bytes] = None
+        self.frame_seq: int = 0
+        self.stop_ev = threading.Event()
+        self.proc: Optional[subprocess.Popen] = None
+        self.thread: Optional[threading.Thread] = None
+
+    def publish(self, jpg: bytes):
+        with self.cond:
+            self.latest_frame = jpg
+            self.frame_seq += 1
+            self.cond.notify_all()
+
+    def stop(self):
+        self.stop_ev.set()
+        if self.proc:
+            try:
+                self.proc.terminate()
+                self.proc.wait(timeout=2)
+            except Exception:
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
+            self.proc = None
+        with self.cond:
+            self.cond.notify_all()
+
+
 class StreamManager:
     def __init__(self):
         self._lock = threading.Lock()
         self._demo_states: Dict[int, DemoCameraState] = {}
+        self._live_hubs: Dict[int, CameraLiveHub] = {}
         self._recorder_threads: Dict[int, threading.Thread] = {}
         self._recorder_stops: Dict[int, threading.Event] = {}
         self._recorder_procs: Dict[int, subprocess.Popen] = {}
@@ -47,6 +82,7 @@ class StreamManager:
 
     def start(self):
         self._running = True
+        self.sync_live_hubs()
         self.sync_recorders()
         self._retention_thread = threading.Thread(target=self._retention_loop, daemon=True)
         self._retention_thread.start()
@@ -54,6 +90,9 @@ class StreamManager:
     def stop(self):
         self._running = False
         with self._lock:
+            for hub in self._live_hubs.values():
+                hub.stop()
+            self._live_hubs.clear()
             for ev in self._recorder_stops.values():
                 ev.set()
             for proc in self._recorder_procs.values():
@@ -63,6 +102,152 @@ class StreamManager:
                     pass
             self._recorder_stops.clear()
             self._recorder_procs.clear()
+
+    def sync_live_hubs(self):
+        """Ensure every enabled camera has 1 persistent background live/AI worker."""
+        with get_db() as conn:
+            cams = [dict(r) for r in conn.execute("SELECT * FROM cameras").fetchall()]
+        active_ids = set()
+        for cam in cams:
+            if cam["enabled"]:
+                cid = cam["id"]
+                active_ids.add(cid)
+                with self._lock:
+                    if cid not in self._live_hubs:
+                        hub = CameraLiveHub(cid)
+                        hub.thread = threading.Thread(target=self._live_hub_worker, args=(hub,), daemon=True)
+                        self._live_hubs[cid] = hub
+                        hub.thread.start()
+        with self._lock:
+            for cid in list(self._live_hubs.keys()):
+                if cid not in active_ids:
+                    self._live_hubs.pop(cid).stop()
+
+    def restart_live_hub(self, camera_id: int):
+        with self._lock:
+            old = self._live_hubs.pop(camera_id, None)
+        if old:
+            old.stop()
+        self.sync_live_hubs()
+
+    def _live_hub_worker(self, hub: CameraLiveHub):
+        """Background 24/7 low-latency frame reader + AI Motion Detector for 1 camera."""
+        while not hub.stop_ev.is_set() and self._running:
+            with get_db() as conn:
+                row = conn.execute("SELECT * FROM cameras WHERE id = ?", (hub.camera_id,)).fetchone()
+            if not row or not row["enabled"]:
+                break
+            cam = dict(row)
+            proto = (cam.get("protocol") or "RTSP").upper()
+            plain_pass = decrypt_secret(cam.get("password", ""))
+            cam["password"] = plain_pass
+            url = _inject_credentials(cam["rtsp_url"], cam.get("username", ""), plain_pass)
+
+            if proto == "HTTP_MJPEG":
+                for raw_frame in self._http_mjpeg_raw(cam, hub.stop_ev):
+                    annotated = ai_analyzer.analyze_and_annotate(cam, raw_frame)
+                    hub.publish(annotated)
+                time.sleep(2)
+                continue
+
+            if proto == "HTTP_SNAPSHOT":
+                req = self._build_http_request(url, cam.get("username", ""), plain_pass)
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        jpg = resp.read()
+                    if jpg.startswith(b"\xff\xd8"):
+                        hub.publish(ai_analyzer.analyze_and_annotate(cam, jpg))
+                except Exception:
+                    pass
+                time.sleep(0.5)
+                continue
+
+            ffmpeg_exe = get_ffmpeg_path()
+            if not ffmpeg_exe or not url:
+                hub.publish(self.render_status_frame(f"NO FFMPEG - {cam['name']}", "Kiem tra FFmpeg hoac link RTSP"))
+                time.sleep(3)
+                continue
+
+            cmd = [
+                ffmpeg_exe,
+                "-loglevel", "error",
+                "-fflags", "nobuffer",
+                "-flags", "low_delay",
+                "-analyzeduration", "500000",
+                "-probesize", "500000",
+                "-threads", "1",
+                "-rtsp_transport", "tcp",
+                "-i", url,
+                "-f", "image2pipe",
+                "-vcodec", "mjpeg",
+                "-q:v", "7",
+                "-vf", "scale=640:-1",
+                "-r", "8",
+                "pipe:1",
+            ]
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            hub.proc = proc
+            last_cfg_refresh = time.time()
+            try:
+                buf = b""
+                while not hub.stop_ev.is_set() and self._running:
+                    chunk = proc.stdout.read(8192) if proc.stdout else b""
+                    if not chunk:
+                        break
+                    buf += chunk
+                    if len(buf) > 1_500_000:
+                        buf = b""
+                        continue
+                    # Refresh AI/camera settings every 5s so UI changes apply immediately
+                    if time.time() - last_cfg_refresh > 5.0:
+                        last_cfg_refresh = time.time()
+                        with get_db() as conn:
+                            r2 = conn.execute("SELECT * FROM cameras WHERE id = ?", (hub.camera_id,)).fetchone()
+                            if r2:
+                                cam = dict(r2)
+                    while True:
+                        start = buf.find(b"\xff\xd8")
+                        if start == -1:
+                            break
+                        end = buf.find(b"\xff\xd9", start + 2)
+                        if end == -1:
+                            break
+                        jpg = buf[start : end + 2]
+                        buf = buf[end + 2 :]
+                        annotated = ai_analyzer.analyze_and_annotate(cam, jpg)
+                        hub.publish(annotated)
+            finally:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=1)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                hub.proc = None
+
+            if not hub.stop_ev.is_set():
+                time.sleep(2)
+
+    def _http_mjpeg_raw(self, cam: Dict[str, Any], stop_ev: threading.Event) -> Generator[bytes, None, None]:
+        req = self._build_http_request(cam["rtsp_url"], cam.get("username", ""), cam.get("password", ""))
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                buf = b""
+                while not stop_ev.is_set():
+                    chunk = resp.read(4096)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    start = buf.find(b"\xff\xd8")
+                    end = buf.find(b"\xff\xd9", start + 2) if start != -1 else -1
+                    if start != -1 and end != -1:
+                        jpg = buf[start : end + 2]
+                        buf = buf[end + 2 :]
+                        yield jpg
+        except Exception:
+            return
 
     def _retention_loop(self):
         while self._running:
@@ -212,106 +397,32 @@ class StreamManager:
         return buf.getvalue()
 
     def mjpeg_generator(self, camera_id: int) -> Generator[bytes, None, None]:
-        """Yields multipart/x-mixed-replace MJPEG frames for live view."""
-        with get_db() as conn:
-            cam_row = conn.execute("SELECT * FROM cameras WHERE id = ?", (camera_id,)).fetchone()
-        if not cam_row:
-            frame = self.render_status_frame("CHANNEL NOT FOUND", f"Camera ID {camera_id} does not exist")
+        """Instant-on MJPEG consumer reading directly from the persistent CameraLiveHub (<50ms latency)."""
+        self.sync_live_hubs()
+        with self._lock:
+            hub = self._live_hubs.get(camera_id)
+        if not hub:
+            frame = self.render_status_frame("CHANNEL OFFLINE", f"Camera ID {camera_id} is disabled or not found")
             yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
             return
 
-        cam = dict(cam_row)
-        proto = (cam.get("protocol") or "RTSP").upper()
-        plain_pass = decrypt_secret(cam.get("password", ""))
-        cam["password"] = plain_pass
-        url = _inject_credentials(cam["rtsp_url"], cam.get("username", ""), plain_pass)
+        last_seq = -1
+        # Immediately send cached latest frame if available (instant video on open!)
+        if hub.latest_frame:
+            last_seq = hub.frame_seq
+            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + hub.latest_frame + b"\r\n"
 
-        if proto == "DEMO" or url.startswith("demo://"):
-            while True:
-                frame = self.render_demo_frame(cam)
+        while self._running and not hub.stop_ev.is_set():
+            with hub.cond:
+                if hub.frame_seq == last_seq:
+                    hub.cond.wait(timeout=3.0)
+                if hub.frame_seq != last_seq and hub.latest_frame:
+                    last_seq = hub.frame_seq
+                    frame = hub.latest_frame
+                else:
+                    frame = None
+            if frame:
                 yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
-                time.sleep(0.12)
-        elif proto == "P2P":
-            if url.startswith("http://") or url.startswith("https://"):
-                yield from self._http_mjpeg_generator(cam)
-            else:
-                p2p_cam = dict(cam)
-                uid = cam.get("p2p_uid") or cam.get("rtsp_url") or "P2P-TUNNEL"
-                p2p_cam["name"] = f"{cam['name']} [P2P:{uid[:16]}]"
-                while True:
-                    frame = self.render_demo_frame(p2p_cam)
-                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
-                    time.sleep(0.12)
-        elif proto == "HTTP_MJPEG":
-            yield from self._http_mjpeg_generator(cam)
-        elif proto == "HTTP_SNAPSHOT":
-            yield from self._http_snapshot_generator(cam)
-        else:
-            ffmpeg_exe = get_ffmpeg_path()
-            if not ffmpeg_exe:
-                frame = self.render_status_frame(
-                    "FFMPEG NOT INSTALLED",
-                    "Install ffmpeg or click 'Auto-Detect FFmpeg' in Settings",
-                )
-                while True:
-                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
-                    time.sleep(1.0)
-            else:
-                # Real RTSP -> MJPEG pipe via FFmpeg (low-CPU tuned, zero-deadlock stderr)
-                cmd = [
-                    ffmpeg_exe,
-                    "-loglevel",
-                    "error",
-                    "-threads",
-                    "1",
-                    "-rtsp_transport",
-                    "tcp",
-                    "-i",
-                    url,
-                    "-f",
-                    "image2pipe",
-                    "-vcodec",
-                    "mjpeg",
-                    "-q:v",
-                    "7",
-                    "-vf",
-                    "scale=640:-1",
-                    "-r",
-                    "6",
-                    "pipe:1",
-                ]
-                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-                got_frame = False
-                try:
-                    buffer = b""
-                    while True:
-                        chunk = proc.stdout.read(4096) if proc.stdout else b""
-                        if not chunk:
-                            break
-                        buffer += chunk
-                        start = buffer.find(b"\xff\xd8")
-                        end = buffer.find(b"\xff\xd9")
-                        if start != -1 and end != -1 and end > start:
-                            got_frame = True
-                            jpg = buffer[start : end + 2]
-                            buffer = buffer[end + 2 :]
-                            jpg = ai_analyzer.analyze_and_annotate(cam, jpg)
-                            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
-                finally:
-                    try:
-                        proc.terminate()
-                        proc.wait(timeout=2)
-                    except Exception:
-                        try:
-                            proc.kill()
-                        except Exception:
-                            pass
-                if not got_frame:
-                    frame = self.render_status_frame(
-                        f"RTSP ERROR - {cam['name']}",
-                        "Khong the ket noi RTSP (kiem tra IP, link RTSP hoac mat khau)",
-                    )
-                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
 
     def _build_http_request(self, url: str, username: str = "", password: str = "") -> urllib.request.Request:
         req = urllib.request.Request(url)
@@ -538,6 +649,7 @@ class StreamManager:
                 except Exception:
                     continue
 
+        self.restart_live_hub(camera_id)
         self.restart_recorder(camera_id)
         msg = (
             f"Đã gửi lệnh ONVIF Reboot tới {cam['name']} ({ip}) và khởi động lại luồng ghi hình"

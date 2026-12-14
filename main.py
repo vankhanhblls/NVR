@@ -328,6 +328,7 @@ def create_camera(cam: CameraIn, user: Dict[str, Any] = Depends(require_perm("ca
         raise HTTPException(status_code=400, detail=f"Không thể thêm camera (trùng kênh?): {e}")
 
     log_event("camera", f"Đã thêm camera {cam.name} (CH{cam.channel:02d})", camera_id=cam_id, channel=cam.channel, camera_name=cam.name)
+    stream_manager.sync_live_hubs()
     stream_manager.sync_recorders()
     return {"id": cam_id, "ok": True}
 
@@ -364,6 +365,7 @@ def update_camera(camera_id: int, cam: CameraIn, user: Dict[str, Any] = Depends(
             ),
         )
     log_event("camera", f"Đã cập nhật cấu hình camera {cam.name}", camera_id=camera_id, channel=cam.channel, camera_name=cam.name)
+    stream_manager.restart_live_hub(camera_id)
     stream_manager.restart_recorder(camera_id)
     return {"ok": True}
 
@@ -376,6 +378,7 @@ def delete_camera(camera_id: int, user: Dict[str, Any] = Depends(require_perm("c
             raise HTTPException(status_code=404, detail="Camera không tồn tại")
         conn.execute("DELETE FROM cameras WHERE id = ?", (camera_id,))
     log_event("camera", f"Đã xóa camera {row['name']} (CH{row['channel']:02d})", severity="warning")
+    stream_manager.sync_live_hubs()
     stream_manager.sync_recorders()
     return {"ok": True}
 
