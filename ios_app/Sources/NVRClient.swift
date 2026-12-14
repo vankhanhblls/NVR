@@ -42,6 +42,28 @@ struct NVREvent: Identifiable, Codable {
     let snapshot_path: String?
 }
 
+struct NVRDisk: Identifiable, Codable {
+    var id: String { device + mountpoint }
+    let device: String
+    let model: String
+    let fstype: String
+    let mountpoint: String
+    let total_human: String
+    let used_human: String
+    let free_human: String
+    let percent: Double
+}
+
+struct NVRSystemInfo: Codable {
+    let os: String
+    let hostname: String
+    let ffmpeg_available: Bool
+    let cpu_percent: Double
+    let ram_percent: Double
+    let camera_count: Int
+    let recording_count: Int
+}
+
 @MainActor
 class NVRClient: ObservableObject {
     @AppStorage("nvr_server_url") var serverURL: String = "http://192.168.1.100:8000"
@@ -59,6 +81,8 @@ class NVRClient: ObservableObject {
     @Published var motionDays: Set<String> = []
     @Published var previews: [NVREvent] = []
     @Published var events: [NVREvent] = []
+    @Published var disks: [NVRDisk] = []
+    @Published var sysInfo: NVRSystemInfo?
     @Published var errorMessage: String = ""
     @Published var toastMessage: String = ""
 
@@ -251,6 +275,46 @@ class NVRClient: ObservableObject {
     func rebootCamera(cameraId: Int) async {
         guard let req = authedRequest("/api/cameras/\(cameraId)/reboot", method: "POST") else { return }
         _ = try? await URLSession.shared.data(for: req)
+    }
+
+    func fetchSystemAndDisks() async {
+        if let req = authedRequest("/api/system/info"),
+           let (data, _) = try? await URLSession.shared.data(for: req),
+           let info = try? JSONDecoder().decode(NVRSystemInfo.self, from: data) {
+            self.sysInfo = info
+        }
+        if let req = authedRequest("/api/storage/disks"),
+           let (data, _) = try? await URLSession.shared.data(for: req) {
+            struct DiskRes: Codable { let disks: [NVRDisk] }
+            if let d = try? JSONDecoder().decode(DiskRes.self, from: data) {
+                self.disks = d.disks
+            }
+        }
+    }
+
+    func saveRecordConfig(cameraId: Int, mode: String, codec: String, crf: Int) async {
+        let body: [String: Any] = [
+            "record_mode": mode,
+            "compress_codec": codec,
+            "compress_crf": crf,
+            "compress_preset": "veryfast",
+        ]
+        guard let req = authedRequest("/api/cameras/\(cameraId)/record-config", method: "PUT", body: body) else { return }
+        _ = try? await URLSession.shared.data(for: req)
+        await fetchCameras()
+    }
+
+    func saveAIConfig(cameraId: Int, enabled: Bool, person: Bool, vehicle: Bool, antiWind: Bool, previewDays: Int) async {
+        let body: [String: Any] = [
+            "ai_enabled": enabled ? 1 : 0,
+            "ai_detect_person": person ? 1 : 0,
+            "ai_detect_vehicle": vehicle ? 1 : 0,
+            "ai_anti_wind": antiWind ? 1 : 0,
+            "motion_preview_retention_days": previewDays,
+        ]
+        guard let req = authedRequest("/api/cameras/\(cameraId)/ai-config", method: "PUT", body: body) else { return }
+        _ = try? await URLSession.shared.data(for: req)
+        await fetchCameras()
     }
 
     func liveStreamURL(cameraId: Int) -> URL? {

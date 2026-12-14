@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Login View (with Face ID & P2P SN)
+// MARK: - Login View (Face ID + P2P SN)
 struct LoginView: View {
     @EnvironmentObject var api: NVRClient
     @State private var user: String = "admin"
@@ -19,35 +19,26 @@ struct LoginView: View {
 
             ScrollView {
                 VStack(spacing: 18) {
-                    Spacer(minLength: 30)
-
+                    Spacer(minLength: 26)
                     HStack(spacing: 10) {
                         Image(systemName: "video.badge.checkmark")
-                            .font(.system(size: 30))
-                            .foregroundColor(.blue)
+                            .font(.system(size: 32)).foregroundColor(.blue)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("NVR PRO").font(.title2.bold()).foregroundColor(.white)
-                            Text("Native iOS · H.265/H.264 Hardware").font(.caption2).foregroundColor(.gray)
+                            Text("Native iOS · Custom H.265/H.264 Player").font(.caption2).foregroundColor(.gray)
                         }
                     }
 
-                    // Face ID Quick Unlock Card
                     if api.hasSavedSession && api.faceIDEnabled && !bioName.isEmpty {
-                        Button(action: {
-                            Task { await api.unlockWithFaceID() }
-                        }) {
+                        Button(action: { Task { await api.unlockWithFaceID() } }) {
                             HStack(spacing: 10) {
-                                Image(systemName: bioName == "Face ID" ? "faceid" : "touchid")
-                                    .font(.title2)
-                                Text("Mở khóa nhanh bằng \(bioName)")
-                                    .font(.headline)
+                                Image(systemName: bioName == "Face ID" ? "faceid" : "touchid").font(.title2)
+                                Text("Mở khóa nhanh bằng \(bioName)").font(.headline)
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(14)
-                            .background(Color.green.opacity(0.2))
+                            .frame(maxWidth: .infinity).padding(14)
+                            .background(Color.green.opacity(0.18))
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.green, lineWidth: 1))
-                            .foregroundColor(.green)
-                            .cornerRadius(12)
+                            .foregroundColor(.green).cornerRadius(12)
                         }
                     }
 
@@ -55,45 +46,34 @@ struct LoginView: View {
                         Toggle("Kết nối qua P2P (SN / WebRTC)", isOn: $api.useP2P)
                             .tint(.blue).font(.subheadline.bold())
 
-                        Group {
-                            Text("Máy chủ NVR / Signaling").font(.caption).foregroundColor(.gray)
-                            TextField("http://192.168.1.100:8000", text: $api.serverURL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(11).background(Color(white: 0.12)).cornerRadius(8)
-                        }
+                        Text("Máy chủ NVR / Signaling").font(.caption).foregroundColor(.gray)
+                        TextField("http://192.168.1.100:8000", text: $api.serverURL)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .padding(11).background(Color(white: 0.12)).cornerRadius(8)
 
                         if api.useP2P {
                             Text("Số Serial NVR (P2P SN)").font(.caption).foregroundColor(.gray)
                             TextField("NVR-PY-XXXXXXXX", text: $api.p2pSN)
-                                .textInputAutocapitalization(.characters)
-                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.characters).autocorrectionDisabled()
                                 .padding(11).background(Color(white: 0.12)).cornerRadius(8)
                         }
 
                         Text("Tài khoản").font(.caption).foregroundColor(.gray)
                         TextField("admin", text: $user)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .padding(11).background(Color(white: 0.12)).cornerRadius(8)
 
                         Text("Mật khẩu").font(.caption).foregroundColor(.gray)
                         HStack {
-                            if showPass {
-                                TextField("Nhập mật khẩu", text: $pass)
-                            } else {
-                                SecureField("Nhập mật khẩu", text: $pass)
-                            }
+                            if showPass { TextField("Nhập mật khẩu", text: $pass) }
+                            else { SecureField("Nhập mật khẩu", text: $pass) }
                             Button(action: { showPass.toggle() }) {
-                                Image(systemName: showPass ? "eye.slash.fill" : "eye.fill")
-                                    .foregroundColor(.gray)
+                                Image(systemName: showPass ? "eye.slash.fill" : "eye.fill").foregroundColor(.gray)
                             }
                         }
                         .padding(11).background(Color(white: 0.12)).cornerRadius(8)
                     }
-                    .padding(16)
-                    .background(Color(white: 0.08))
-                    .cornerRadius(14)
+                    .padding(16).background(Color(white: 0.08)).cornerRadius(14)
 
                     if !api.errorMessage.isEmpty {
                         Text(api.errorMessage).foregroundColor(.red).font(.caption)
@@ -101,10 +81,7 @@ struct LoginView: View {
 
                     Button(action: {
                         loading = true
-                        Task {
-                            await api.login(user: user, pass: pass)
-                            loading = false
-                        }
+                        Task { await api.login(user: user, pass: pass); loading = false }
                     }) {
                         Text(loading ? "Đang kết nối..." : "Đăng nhập NVR")
                             .bold().frame(maxWidth: .infinity).padding(14)
@@ -123,156 +100,238 @@ struct LoginView: View {
     }
 }
 
-// MARK: - Main 5-Tab Native Navigation
+// MARK: - Main Navigation with Custom Spaced Bottom Dock (Auto-hides in Landscape Live)
+enum NVRTab: Int, CaseIterable {
+    case live, playback, preview, events, settings
+
+    var title: String {
+        switch self {
+        case .live: return "Trực tiếp"
+        case .playback: return "Xem lại"
+        case .preview: return "AI CĐ"
+        case .events: return "Sự kiện"
+        case .settings: return "Cài đặt"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .live: return "video.fill"
+        case .playback: return "play.rectangle.fill"
+        case .preview: return "figure.walk.motion"
+        case .events: return "bell.badge.fill"
+        case .settings: return "gearshape.fill"
+        }
+    }
+}
+
 struct MainTabView: View {
     @EnvironmentObject var api: NVRClient
+    @State private var tab: NVRTab = .live
 
     var body: some View {
-        TabView {
-            LiveViewScreen()
-                .tabItem { Label("Trực tiếp", systemImage: "video.fill") }
-            PlaybackScreen()
-                .tabItem { Label("Xem lại", systemImage: "play.rectangle.fill") }
-            MotionPreviewScreen()
-                .tabItem { Label("Xem trước CĐ", systemImage: "figure.walk.motion") }
-            EventsScreen()
-                .tabItem { Label("Sự kiện", systemImage: "bell.badge.fill") }
-            SettingsScreen()
-                .tabItem { Label("Cài đặt", systemImage: "gearshape.fill") }
+        GeometryReader { geo in
+            let isLandscape = geo.size.width > geo.size.height
+            let hideDock = isLandscape && tab == .live
+
+            VStack(spacing: 0) {
+                Group {
+                    switch tab {
+                    case .live: LiveViewScreen(isLandscape: isLandscape)
+                    case .playback: PlaybackScreen()
+                    case .preview: MotionPreviewScreen()
+                    case .events: EventsScreen()
+                    case .settings: SettingsScreen()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if !hideDock {
+                    // Spaced, comfortable bottom dock bar (no cramped buttons!)
+                    HStack(spacing: 10) {
+                        ForEach(NVRTab.allCases, id: \.self) { item in
+                            let active = (tab == item)
+                            Button(action: { tab = item }) {
+                                VStack(spacing: 4) {
+                                    Image(systemName: item.icon)
+                                        .font(.system(size: 18, weight: active ? .bold : .regular))
+                                    Text(item.title)
+                                        .font(.system(size: 10, weight: active ? .semibold : .regular))
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(active ? Color.blue.opacity(0.22) : Color.clear)
+                                .foregroundColor(active ? .blue : .gray)
+                                .cornerRadius(10)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+                    .padding(.bottom, 6)
+                    .background(Color(red: 0.08, green: 0.1, blue: 0.14))
+                    .overlay(Divider().background(Color.gray.opacity(0.3)), alignment: .top)
+                }
+            }
+            .background(Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea())
         }
-        .tint(.blue)
-        .task {
-            await api.fetchCameras()
-        }
+        .task { await api.fetchCameras() }
     }
 }
 
-// MARK: - 1. Native Live View (Zero WebView)
+// MARK: - 1. Portrait & Landscape Native Live View
 struct LiveViewScreen: View {
     @EnvironmentObject var api: NVRClient
+    let isLandscape: Bool
     @State private var selectedCam: NVRCamera?
     @State private var columnsCount: Int = 2
+    @State private var fillMode: Bool = false
     @State private var reloadToken: Int = 0
+    @State private var showLandscapeHUD: Bool = true
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 8) {
-                if api.cameras.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "video.slash").font(.largeTitle).foregroundColor(.gray)
-                        Text("Chưa có camera nào").foregroundColor(.gray)
-                    }.frame(maxHeight: .infinity)
+        let activeCams = api.cameras.filter { $0.enabled == 1 }
+        let displayCams = columnsCount == 1
+            ? (selectedCam.map { [$0] } ?? Array(activeCams.prefix(1)))
+            : activeCams
+
+        if isLandscape {
+            // Full-screen immersive Landscape mode
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if displayCams.isEmpty {
+                    Text("Chưa có camera nào").foregroundColor(.gray)
                 } else {
-                    let activeCams = api.cameras.filter { $0.enabled == 1 }
-                    let displayCams = columnsCount == 1
-                        ? (selectedCam.map { [$0] } ?? Array(activeCams.prefix(1)))
-                        : activeCams
-                    let cols = Array(repeating: GridItem(.flexible(), spacing: 6), count: columnsCount)
-
-                    ScrollView {
-                        LazyVGrid(columns: cols, spacing: 6) {
-                            ForEach(displayCams) { cam in
-                                ZStack(alignment: .topLeading) {
-                                    NativeMJPEGView(url: api.liveStreamURL(cameraId: cam.id), reloadToken: reloadToken)
-                                        .frame(height: columnsCount == 1 ? 260 : 145)
-                                        .cornerRadius(8)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8)
-                                                .stroke(selectedCam?.id == cam.id ? Color.blue : Color.gray.opacity(0.25), lineWidth: 2)
-                                        )
-
-                                    HStack(spacing: 4) {
-                                        Text("CH\(cam.channel) · \(cam.name)")
-                                            .font(.caption2.bold())
-                                            .lineLimit(1)
-                                            .padding(.horizontal, 6).padding(.vertical, 3)
-                                            .background(Color.black.opacity(0.7)).cornerRadius(5)
-                                        if cam.is_recording == 1 {
-                                            Text("● REC")
-                                                .font(.caption2.bold())
-                                                .padding(.horizontal, 5).padding(.vertical, 3)
-                                                .background(Color.red.opacity(0.85)).cornerRadius(5)
-                                        }
-                                    }
-                                    .padding(6)
-                                }
-                                .onTapGesture { selectedCam = cam }
-                                .onTapGesture(count: 2) {
-                                    selectedCam = cam
-                                    columnsCount = (columnsCount == 1 ? 2 : 1)
-                                }
-                            }
+                    let cols = Array(repeating: GridItem(.flexible(), spacing: 3), count: columnsCount)
+                    LazyVGrid(columns: cols, spacing: 3) {
+                        ForEach(displayCams) { cam in
+                            liveCell(cam: cam, height: columnsCount == 1 ? UIScreen.main.bounds.height : UIScreen.main.bounds.height / 2 - 4)
                         }
-                        .padding(.horizontal, 8)
                     }
+                    .onTapGesture { withAnimation { showLandscapeHUD.toggle() } }
+                }
 
-                    // Native PTZ & Quick Actions Bar
-                    if let cam = selectedCam ?? activeCams.first {
-                        VStack(spacing: 8) {
-                            HStack(spacing: 10) {
-                                Button(action: { Task { await api.sendPTZ(cameraId: cam.id, action: "left") } }) {
-                                    Image(systemName: "arrow.left")
-                                }
-                                Button(action: { Task { await api.sendPTZ(cameraId: cam.id, action: "up") } }) {
-                                    Image(systemName: "arrow.up")
-                                }
-                                Button(action: { Task { await api.sendPTZ(cameraId: cam.id, action: "home") } }) {
-                                    Image(systemName: "house.fill")
-                                }
-                                Button(action: { Task { await api.sendPTZ(cameraId: cam.id, action: "down") } }) {
-                                    Image(systemName: "arrow.down")
-                                }
-                                Button(action: { Task { await api.sendPTZ(cameraId: cam.id, action: "right") } }) {
-                                    Image(systemName: "arrow.right")
-                                }
-                            }
-                            .buttonStyle(.bordered)
-
-                            HStack(spacing: 10) {
-                                Button(action: { Task { await api.toggleManualRecord(cameraId: cam.id) } }) {
-                                    Label(cam.is_recording == 1 ? "Dừng ghi" : "Ghi hình", systemImage: cam.is_recording == 1 ? "stop.circle.fill" : "record.circle")
-                                }
-                                .tint(cam.is_recording == 1 ? .red : .blue)
-
-                                Button(action: { Task { await api.takeSnapshot(cameraId: cam.id) } }) {
-                                    Label("Chụp ảnh", systemImage: "camera.fill")
-                                }
-                                Button(action: { reloadToken += 1 }) {
-                                    Image(systemName: "arrow.clockwise")
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .font(.caption)
+                if showLandscapeHUD {
+                    VStack {
+                        HStack(spacing: 10) {
+                            Text("NVR LIVE (NGANG)").font(.caption.bold()).foregroundColor(.white)
+                                .padding(.horizontal, 8).padding(.vertical, 4).background(Color.black.opacity(0.7)).cornerRadius(6)
+                            Spacer()
+                            Button(columnsCount == 1 ? "2x2" : "1x1") { columnsCount = (columnsCount == 1 ? 2 : 1) }
+                                .buttonStyle(.borderedProminent).font(.caption)
+                            Button(fillMode ? "Vừa khung" : "Phủ kín") { fillMode.toggle() }
+                                .buttonStyle(.bordered).font(.caption)
+                            Button(action: { reloadToken += 1 }) { Image(systemName: "arrow.clockwise") }
+                                .buttonStyle(.bordered).font(.caption)
                         }
-                        .padding(10)
-                        .background(Color(white: 0.09))
-                        .cornerRadius(12)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 16).padding(.top, 10)
+                        Spacer()
                     }
                 }
             }
-            .navigationTitle("Trực tiếp")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(columnsCount == 1 ? "2x2" : "1x1") {
-                        columnsCount = (columnsCount == 1 ? 2 : 1)
+        } else {
+            // Portrait mode
+            NavigationStack {
+                VStack(spacing: 10) {
+                    if activeCams.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "video.slash").font(.largeTitle).foregroundColor(.gray)
+                            Text("Chưa có camera nào").foregroundColor(.gray)
+                        }.frame(maxHeight: .infinity)
+                    } else {
+                        let cols = Array(repeating: GridItem(.flexible(), spacing: 6), count: columnsCount)
+                        ScrollView {
+                            LazyVGrid(columns: cols, spacing: 6) {
+                                ForEach(displayCams) { cam in
+                                    liveCell(cam: cam, height: columnsCount == 1 ? 260 : 145)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                        }
+
+                        if let cam = selectedCam ?? activeCams.first {
+                            VStack(spacing: 10) {
+                                HStack(spacing: 14) {
+                                    Button(action: { Task { await api.sendPTZ(cameraId: cam.id, action: "left") } }) { Image(systemName: "arrow.left") }
+                                    Button(action: { Task { await api.sendPTZ(cameraId: cam.id, action: "up") } }) { Image(systemName: "arrow.up") }
+                                    Button(action: { Task { await api.sendPTZ(cameraId: cam.id, action: "home") } }) { Image(systemName: "house.fill") }
+                                    Button(action: { Task { await api.sendPTZ(cameraId: cam.id, action: "down") } }) { Image(systemName: "arrow.down") }
+                                    Button(action: { Task { await api.sendPTZ(cameraId: cam.id, action: "right") } }) { Image(systemName: "arrow.right") }
+                                }
+                                .buttonStyle(.bordered)
+
+                                HStack(spacing: 10) {
+                                    Button(action: { Task { await api.toggleManualRecord(cameraId: cam.id) } }) {
+                                        Label(cam.is_recording == 1 ? "Dừng ghi" : "Ghi hình", systemImage: cam.is_recording == 1 ? "stop.circle.fill" : "record.circle")
+                                    }
+                                    .tint(cam.is_recording == 1 ? .red : .blue)
+                                    Button(action: { Task { await api.takeSnapshot(cameraId: cam.id) } }) {
+                                        Label("Chụp ảnh", systemImage: "camera.fill")
+                                    }
+                                    Button(action: { fillMode.toggle() }) {
+                                        Image(systemName: fillMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent).font(.caption)
+                            }
+                            .padding(10).background(Color(white: 0.09)).cornerRadius(12).padding(.horizontal, 8)
+                        }
                     }
                 }
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: {
-                        reloadToken += 1
-                        Task { await api.fetchCameras() }
-                    }) {
-                        Image(systemName: "arrow.clockwise")
+                .navigationTitle("Trực tiếp (Xoay ngang để xem lớn)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: { reloadToken += 1; Task { await api.fetchCameras() } }) {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(columnsCount == 1 ? "2x2" : "1x1") {
+                            columnsCount = (columnsCount == 1 ? 2 : 1)
+                        }
                     }
                 }
             }
         }
     }
+
+    @ViewBuilder
+    private func liveCell(cam: NVRCamera, height: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            NativeMJPEGView(url: api.liveStreamURL(cameraId: cam.id), reloadToken: reloadToken, fillMode: fillMode)
+                .frame(height: height)
+                .cornerRadius(isLandscape ? 2 : 8)
+                .overlay(
+                    RoundedRectangle(cornerRadius: isLandscape ? 2 : 8)
+                        .stroke(selectedCam?.id == cam.id ? Color.blue : Color.gray.opacity(0.25), lineWidth: 2)
+                )
+
+            HStack(spacing: 4) {
+                Text("CH\(cam.channel) · \(cam.name)")
+                    .font(.caption2.bold()).lineLimit(1)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(Color.black.opacity(0.7)).cornerRadius(5)
+                if cam.is_recording == 1 {
+                    Text("● REC")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 5).padding(.vertical, 3)
+                        .background(Color.red.opacity(0.85)).cornerRadius(5)
+                }
+            }
+            .padding(6)
+        }
+        .onTapGesture { selectedCam = cam }
+        .onTapGesture(count: 2) {
+            selectedCam = cam
+            columnsCount = (columnsCount == 1 ? 2 : 1)
+        }
+    }
 }
 
-// MARK: - 2. Native Hardware H.265/H.264 Playback
+// MARK: - 2. Custom Hardware H.265/H.264 Playback
 struct PlaybackScreen: View {
     @EnvironmentObject var api: NVRClient
     @State private var selectedCamId: Int = 0
@@ -288,8 +347,8 @@ struct PlaybackScreen: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 10) {
-                NativeHardwareVideoPlayer(url: activeRec.flatMap { api.recordingHardwareURL(recId: $0.id) })
-                    .frame(height: 230)
+                CustomHardwareVideoPlayer(url: activeRec.flatMap { api.recordingHardwareURL(recId: $0.id) })
+                    .frame(height: 240)
                     .cornerRadius(10)
                     .padding(.horizontal, 10)
 
@@ -300,12 +359,8 @@ struct PlaybackScreen: View {
                         }
                     }
                     .pickerStyle(.menu)
-
                     Spacer()
-
-                    DatePicker("", selection: $selectedDate, displayedComponents: .date)
-                        .labelsHidden()
-
+                    DatePicker("", selection: $selectedDate, displayedComponents: .date).labelsHidden()
                     Button("Tìm") {
                         Task { await api.fetchRecordings(cameraId: selectedCamId, date: dateString) }
                     }
@@ -344,7 +399,7 @@ struct PlaybackScreen: View {
                 }
                 .listStyle(.plain)
             }
-            .navigationTitle("Xem lại (H.265/H.264)")
+            .navigationTitle("Xem lại (Trình phát Custom)")
             .navigationBarTitleDisplayMode(.inline)
             .task {
                 if selectedCamId == 0, let first = api.cameras.first {
@@ -381,8 +436,7 @@ struct MotionPreviewScreen: View {
                             }
                             Text(ev.message).font(.subheadline).foregroundColor(.secondary)
                         }
-                        .padding(12)
-                        .background(Color(white: 0.11)).cornerRadius(12)
+                        .padding(12).background(Color(white: 0.11)).cornerRadius(12)
                     }
                 }
                 .padding()
@@ -415,9 +469,7 @@ struct EventsScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Xác nhận hết") {
-                        Task { await api.ackAllEvents() }
-                    }
+                    Button("Xác nhận hết") { Task { await api.ackAllEvents() } }
                 }
             }
             .task { await api.fetchEvents() }
@@ -426,27 +478,88 @@ struct EventsScreen: View {
     }
 }
 
-// MARK: - 5. Settings (Face ID, P2P, Camera Reboot)
+// MARK: - 5. Full Native Settings (Face ID, P2P, Disks, Record Config, AI, Camera Reboot)
 struct SettingsScreen: View {
     @EnvironmentObject var api: NVRClient
+    @State private var cfgCamId: Int = 0
+    @State private var recMode: String = "continuous"
+    @State private var recCodec: String = "copy"
+    @State private var aiOn: Bool = true
+    @State private var aiPerson: Bool = true
+    @State private var aiVehicle: Bool = true
+    @State private var aiAntiWind: Bool = true
+    @State private var aiPreviewDays: Int = 7
+    @State private var savedNote: String = ""
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Bảo mật iPhone") {
-                    Toggle("Đăng nhập bằng Face ID / Touch ID", isOn: $api.faceIDEnabled)
-                        .tint(.green)
+                    Toggle("Đăng nhập bằng Face ID / Touch ID", isOn: $api.faceIDEnabled).tint(.green)
                 }
 
-                Section("Máy chủ NVR & P2P") {
-                    Text("URL: \(api.cleanBaseURL)")
-                    Text("Giao thức: \(api.useP2P ? "P2P (SN / WebRTC)" : "LAN trực tiếp")")
+                Section("Hệ thống NVR & P2P") {
+                    if let s = api.sysInfo {
+                        Text("OS: \(s.os)")
+                        Text(String(format: "CPU: %.1f%% · RAM: %.1f%%", s.cpu_percent, s.ram_percent))
+                        Text("FFmpeg: \(s.ffmpeg_available ? "✓ Sẵn sàng" : "⚠ Chưa có")")
+                    }
+                    Text("Giao thức: \(api.useP2P ? "P2P (SN: \(api.p2pSN))" : "LAN trực tiếp")")
                     if api.useP2P {
-                        Text("P2P SN: \(api.p2pSN.isEmpty ? "Chưa nhập" : api.p2pSN)")
-                        Text("Trạng thái P2P: \(api.p2pConnected ? "● Online" : "○ Offline")")
+                        Text("P2P Signaling: \(api.p2pConnected ? "● Online" : "○ Offline")")
                             .foregroundColor(api.p2pConnected ? .green : .orange)
                     }
-                    Text("Tài khoản: \(api.username)")
+                }
+
+                Section("Ổ cứng Hệ thống (\(api.disks.count))") {
+                    ForEach(api.disks) { d in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(d.device) (\(d.fstype))").font(.subheadline.bold())
+                            Text("\(d.mountpoint) · \(d.used_human) / \(d.total_human) (\(String(format: "%.0f%%", d.percent)))")
+                                .font(.caption2).foregroundColor(.gray)
+                        }
+                    }
+                }
+
+                Section("Cấu hình Ghi hình & Nén") {
+                    Picker("Chọn Camera", selection: $cfgCamId) {
+                        ForEach(api.cameras) { c in Text("CH\(c.channel) \(c.name)").tag(c.id) }
+                    }
+                    Picker("Chế độ ghi", selection: $recMode) {
+                        Text("Liên tục").tag("continuous")
+                        Text("Chuyển động").tag("motion")
+                        Text("Thủ công").tag("manual")
+                        Text("Tắt ghi").tag("off")
+                    }
+                    Picker("Chuẩn nén", selection: $recCodec) {
+                        Text("Copy gốc (Nhẹ CPU)").tag("copy")
+                        Text("H.265 (Tiết kiệm 50%)").tag("h265")
+                        Text("H.264 (Chuẩn)").tag("h264")
+                    }
+                    Button("Lưu cấu hình ghi hình") {
+                        Task {
+                            await api.saveRecordConfig(cameraId: cfgCamId, mode: recMode, codec: recCodec, crf: 28)
+                            savedNote = "Đã lưu cấu hình ghi hình"
+                        }
+                    }
+                }
+
+                Section("AI Phát hiện & Chống gió/ruồi muỗi") {
+                    Toggle("Bật AI SMD Plus", isOn: $aiOn)
+                    Toggle("Phát hiện Người (Person)", isOn: $aiPerson)
+                    Toggle("Phát hiện Xe cộ (Vehicle)", isOn: $aiVehicle)
+                    Toggle("Chống gió, lá cây & ruồi muỗi", isOn: $aiAntiWind)
+                    Stepper("Lưu xem trước: \(aiPreviewDays) ngày", value: $aiPreviewDays, in: 1...60)
+                    Button("Lưu cấu hình AI") {
+                        Task {
+                            await api.saveAIConfig(cameraId: cfgCamId, enabled: aiOn, person: aiPerson, vehicle: aiVehicle, antiWind: aiAntiWind, previewDays: aiPreviewDays)
+                            savedNote = "Đã lưu cấu hình AI"
+                        }
+                    }
+                }
+
+                if !savedNote.isEmpty {
+                    Section { Text("✓ \(savedNote)").foregroundColor(.green).font(.caption) }
                 }
 
                 Section("Quản lý Camera (\(api.cameras.count))") {
@@ -457,23 +570,22 @@ struct SettingsScreen: View {
                                 Text("\(cam.protocolType) · \(cam.record_mode)").font(.caption2).foregroundColor(.gray)
                             }
                             Spacer()
-                            Button("Khởi động lại") {
-                                Task { await api.rebootCamera(cameraId: cam.id) }
-                            }
-                            .buttonStyle(.bordered)
-                            .font(.caption2)
+                            Button("Khởi động lại") { Task { await api.rebootCamera(cameraId: cam.id) } }
+                                .buttonStyle(.bordered).font(.caption2)
                         }
                     }
                 }
 
                 Section {
-                    Button("Đăng xuất", role: .destructive) {
-                        api.logout()
-                    }
+                    Button("Đăng xuất", role: .destructive) { api.logout() }
                 }
             }
-            .navigationTitle("Cài đặt")
+            .navigationTitle("Cài đặt NVR")
             .navigationBarTitleDisplayMode(.inline)
+            .task {
+                await api.fetchSystemAndDisks()
+                if cfgCamId == 0, let first = api.cameras.first { cfgCamId = first.id }
+            }
         }
     }
 }
