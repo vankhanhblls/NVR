@@ -176,8 +176,41 @@ struct MainTabView: View {
                 }
             }
             .background(Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea())
+            .overlay(alignment: .top) {
+                if let ev = api.activeBannerEvent {
+                    HStack(spacing: 10) {
+                        Image(systemName: "figure.walk.motion")
+                            .font(.title2)
+                            .foregroundColor(.yellow)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("🚨 \(ev.camera_name ?? "Camera") · \(String(ev.timestamp.suffix(8)))")
+                                .font(.caption.bold()).foregroundColor(.white)
+                            Text(ev.message)
+                                .font(.caption2).foregroundColor(.white.opacity(0.9)).lineLimit(2)
+                        }
+                        Spacer()
+                        Button(action: { withAnimation { api.activeBannerEvent = nil } }) {
+                            Image(systemName: "xmark.circle.fill").foregroundColor(.white.opacity(0.7))
+                        }
+                    }
+                    .padding(12)
+                    .background(Color.red.opacity(0.92))
+                    .cornerRadius(14)
+                    .shadow(radius: 10)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .onTapGesture {
+                        withAnimation { api.activeBannerEvent = nil }
+                        tab = .preview
+                    }
+                }
+            }
         }
-        .task { await api.fetchCameras() }
+        .task {
+            await api.fetchCameras()
+            api.startMotionMonitor()
+        }
     }
 }
 
@@ -190,12 +223,26 @@ struct LiveViewScreen: View {
     @State private var fillMode: Bool = false
     @State private var reloadToken: Int = 0
     @State private var showLandscapeHUD: Bool = true
+    @State private var showOverlayBadges: Bool = true
+    @State private var badgeHideTask: Task<Void, Never>?
+
+    private func pingOverlayBadges() {
+        badgeHideTask?.cancel()
+        withAnimation(.easeIn(duration: 0.15)) { showOverlayBadges = true }
+        badgeHideTask = Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled {
+                await MainActor.run {
+                    withAnimation(.easeOut(duration: 0.35)) { showOverlayBadges = false }
+                }
+            }
+        }
+    }
 
     var body: some View {
         let activeCams = api.cameras.filter { $0.enabled == 1 }
-        let displayCams = columnsCount == 1
-            ? (selectedCam.map { [$0] } ?? Array(activeCams.prefix(1)))
-            : activeCams
+        // In 1x1 mode, show ALL active cameras stacked vertically so user can scroll through every camera!
+        let displayCams = activeCams
 
         if isLandscape {
             // Full-screen immersive Landscape mode
@@ -309,105 +356,215 @@ struct LiveViewScreen: View {
                         .stroke(selectedCam?.id == cam.id ? Color.blue : Color.gray.opacity(0.25), lineWidth: 2)
                 )
 
-            HStack(spacing: 4) {
-                Text("CH\(cam.channel) · \(cam.name)")
-                    .font(.caption2.bold()).lineLimit(1)
-                    .padding(.horizontal, 6).padding(.vertical, 3)
-                    .background(Color.black.opacity(0.7)).cornerRadius(5)
-                if cam.is_recording == 1 {
-                    Text("● REC")
-                        .font(.caption2.bold())
-                        .padding(.horizontal, 5).padding(.vertical, 3)
-                        .background(Color.red.opacity(0.85)).cornerRadius(5)
+            if showOverlayBadges {
+                HStack(spacing: 4) {
+                    Text("CH\(cam.channel) · \(cam.name)")
+                        .font(.caption2.bold()).lineLimit(1)
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(Color.black.opacity(0.7)).cornerRadius(5)
+                    if cam.is_recording == 1 {
+                        Text("● REC")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 5).padding(.vertical, 3)
+                            .background(Color.red.opacity(0.85)).cornerRadius(5)
+                    }
                 }
+                .padding(6)
+                .transition(.opacity)
             }
-            .padding(6)
         }
-        .onTapGesture { selectedCam = cam }
+        .onAppear { pingOverlayBadges() }
+        .onTapGesture {
+            selectedCam = cam
+            pingOverlayBadges()
+        }
         .onTapGesture(count: 2) {
             selectedCam = cam
             columnsCount = (columnsCount == 1 ? 2 : 1)
+            pingOverlayBadges()
         }
     }
 }
 
-// MARK: - 2. Custom Hardware H.265/H.264 Playback
+// MARK: - 2. Custom Hardware H.265/H.264 Playback + Visual Calendar (Green Video / Red Motion)
 struct PlaybackScreen: View {
     @EnvironmentObject var api: NVRClient
     @State private var selectedCamId: Int = 0
-    @State private var selectedDate: Date = Date()
+    @State private var selectedDateStr: String = ""
     @State private var activeRec: NVRRecording?
+    @State private var showCalendar: Bool = false
+    @State private var calYear: Int = Calendar.current.component(.year, from: Date())
+    @State private var calMonth: Int = Calendar.current.component(.month, from: Date())
 
-    private var dateString: String {
+    private var monthStr: String { String(format: "%04d-%02d", calYear, calMonth) }
+
+    private static func todayIso() -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: selectedDate)
+        return f.string(from: Date())
+    }
+
+    private func daysInMonthGrid() -> [Int] {
+        var comps = DateComponents(year: calYear, month: calMonth, day: 1)
+        let cal = Calendar.current
+        guard let first = cal.date(from: comps),
+              let range = cal.range(of: .day, in: .month, for: first) else { return [] }
+        let weekday = (cal.component(.weekday, from: first) + 5) % 7 // Mon=0..Sun=6
+        return Array(repeating: 0, count: weekday) + Array(range)
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 10) {
                 CustomHardwareVideoPlayer(url: activeRec.flatMap { api.recordingHardwareURL(recId: $0.id) })
-                    .frame(height: 240)
-                    .cornerRadius(10)
+                    .frame(height: 235)
+                    .cornerRadius(12)
                     .padding(.horizontal, 10)
 
-                HStack {
+                // Sleek Filter Bar
+                HStack(spacing: 8) {
                     Picker("Camera", selection: $selectedCamId) {
                         ForEach(api.cameras) { cam in
-                            Text("CH\(cam.channel) \(cam.name)").tag(cam.id)
+                            Text("CH\(cam.channel) · \(cam.name)").tag(cam.id)
                         }
                     }
                     .pickerStyle(.menu)
-                    Spacer()
-                    DatePicker("", selection: $selectedDate, displayedComponents: .date).labelsHidden()
-                    Button("Tìm") {
-                        Task { await api.fetchRecordings(cameraId: selectedCamId, date: dateString) }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .background(Color(white: 0.12)).cornerRadius(8)
+                    .onChange(of: selectedCamId) { newId in
+                        Task {
+                            await api.fetchCalendar(cameraId: newId, month: monthStr)
+                            await api.fetchRecordings(cameraId: newId, date: selectedDateStr)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
+
+                    Spacer()
+
+                    Button(action: {
+                        withAnimation(.easeInOut(duration: 0.2)) { showCalendar.toggle() }
+                        if showCalendar {
+                            Task { await api.fetchCalendar(cameraId: selectedCamId, month: monthStr) }
+                        }
+                    }) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "calendar")
+                            Text(selectedDateStr.isEmpty ? Self.todayIso() : selectedDateStr)
+                                .font(.caption.monospacedDigit().bold())
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .background(Color.blue.opacity(0.2))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.blue, lineWidth: 1))
+                        .cornerRadius(8)
+                    }
                 }
                 .padding(.horizontal, 12)
 
-                HStack(spacing: 12) {
-                    HStack(spacing: 4) {
-                        Circle().fill(api.videoDays.contains(dateString) ? Color.green : Color.gray.opacity(0.4)).frame(width: 8, height: 8)
-                        Text(api.videoDays.contains(dateString) ? "Ngày có video" : "Chưa có video").font(.caption2).foregroundColor(.gray)
-                    }
-                    HStack(spacing: 4) {
-                        Circle().fill(api.motionDays.contains(dateString) ? Color.red : Color.gray.opacity(0.4)).frame(width: 8, height: 8)
-                        Text(api.motionDays.contains(dateString) ? "Có chuyển động/AI" : "Không có CĐ").font(.caption2).foregroundColor(.gray)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-
-                List(api.recordings) { rec in
-                    Button(action: { activeRec = rec }) {
+                // Custom Month Calendar with Green (Video) & Red (Motion/AI) dots
+                if showCalendar {
+                    VStack(spacing: 8) {
                         HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(String(rec.start_time.suffix(8))) → \(String(rec.end_time.suffix(8)))")
-                                    .font(.subheadline.bold())
-                                Text("\(rec.record_type.uppercased()) · \(rec.file_size / 1024) KB")
-                                    .font(.caption2).foregroundColor(.gray)
-                            }
+                            Button(action: { shiftMonth(-1) }) { Image(systemName: "chevron.left").padding(6) }
                             Spacer()
-                            if activeRec?.id == rec.id {
-                                Image(systemName: "play.circle.fill").foregroundColor(.blue)
+                            Text("Tháng \(calMonth) / \(calYear)").font(.subheadline.bold())
+                            Spacer()
+                            Button(action: { shiftMonth(1) }) { Image(systemName: "chevron.right").padding(6) }
+                        }
+
+                        let dows = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 5) {
+                            ForEach(dows, id: \.self) { d in
+                                Text(d).font(.caption2).foregroundColor(.gray)
+                            }
+                            ForEach(Array(daysInMonthGrid().enumerated()), id: \.offset) { _, day in
+                                if day == 0 {
+                                    Color.clear.frame(height: 34)
+                                } else {
+                                    let iso = String(format: "%04d-%02d-%02d", calYear, calMonth, day)
+                                    let hasVid = api.videoDays.contains(iso)
+                                    let hasMot = api.motionDays.contains(iso)
+                                    let isSel = (iso == selectedDateStr)
+                                    Button(action: {
+                                        selectedDateStr = iso
+                                        withAnimation { showCalendar = false }
+                                        Task { await api.fetchRecordings(cameraId: selectedCamId, date: iso) }
+                                    }) {
+                                        VStack(spacing: 2) {
+                                            Text("\(day)").font(.caption.bold())
+                                                .foregroundColor(isSel ? .white : .primary)
+                                            HStack(spacing: 3) {
+                                                if hasVid { Circle().fill(Color.green).frame(width: 5, height: 5) }
+                                                if hasMot { Circle().fill(Color.red).frame(width: 5, height: 5) }
+                                            }
+                                            .frame(height: 6)
+                                        }
+                                        .frame(maxWidth: .infinity).frame(height: 34)
+                                        .background(isSel ? Color.blue : Color(white: 0.14))
+                                        .cornerRadius(6)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 14) {
+                            HStack(spacing: 4) { Circle().fill(Color.green).frame(width: 6, height: 6); Text("Có video").font(.caption2).foregroundColor(.gray) }
+                            HStack(spacing: 4) { Circle().fill(Color.red).frame(width: 6, height: 6); Text("Có chuyển động/AI").font(.caption2).foregroundColor(.gray) }
+                        }
+                    }
+                    .padding(12)
+                    .background(Color(white: 0.09))
+                    .cornerRadius(12)
+                    .padding(.horizontal, 12)
+                }
+
+                // Recordings List
+                if api.recordings.isEmpty {
+                    VStack(spacing: 6) {
+                        Image(systemName: "film").font(.title2).foregroundColor(.gray)
+                        Text("Không có bản ghi ngày \(selectedDateStr)").font(.caption).foregroundColor(.gray)
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    List(api.recordings) { rec in
+                        Button(action: { activeRec = rec }) {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(rec.record_type == "motion" ? Color.orange : Color.blue)
+                                    .frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("\(String(rec.start_time.suffix(8))) → \(String(rec.end_time.suffix(8)))")
+                                        .font(.subheadline.bold())
+                                    Text("\(rec.record_type.uppercased()) · \(rec.file_size / 1024) KB")
+                                        .font(.caption2).foregroundColor(.gray)
+                                }
+                                Spacer()
+                                if activeRec?.id == rec.id {
+                                    Image(systemName: "play.circle.fill").foregroundColor(.blue).font(.title3)
+                                }
                             }
                         }
                     }
+                    .listStyle(.plain)
                 }
-                .listStyle(.plain)
             }
-            .navigationTitle("Xem lại (Trình phát Custom)")
+            .navigationTitle("Xem lại")
             .navigationBarTitleDisplayMode(.inline)
             .task {
+                if selectedDateStr.isEmpty { selectedDateStr = Self.todayIso() }
                 if selectedCamId == 0, let first = api.cameras.first {
                     selectedCamId = first.id
-                    await api.fetchRecordings(cameraId: first.id, date: dateString)
+                    await api.fetchCalendar(cameraId: first.id, month: monthStr)
+                    await api.fetchRecordings(cameraId: first.id, date: selectedDateStr)
                 }
             }
         }
+    }
+
+    private func shiftMonth(_ delta: Int) {
+        calMonth += delta
+        if calMonth < 1 { calMonth = 12; calYear -= 1 }
+        if calMonth > 12 { calMonth = 1; calYear += 1 }
+        Task { await api.fetchCalendar(cameraId: selectedCamId, month: monthStr) }
     }
 }
 

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UserNotifications
 
 struct NVRCamera: Identifiable, Codable {
     let id: Int
@@ -83,10 +84,13 @@ class NVRClient: ObservableObject {
     @Published var events: [NVREvent] = []
     @Published var disks: [NVRDisk] = []
     @Published var sysInfo: NVRSystemInfo?
+    @Published var activeBannerEvent: NVREvent?
     @Published var errorMessage: String = ""
     @Published var toastMessage: String = ""
 
     private var p2pSocket: URLSessionWebSocketTask?
+    private var monitorTask: Task<Void, Never>?
+    private var lastSeenEventId: Int = 0
 
     init() {
         // If Face ID is enabled and token exists, require Face ID on LoginView instead of auto-bypassing
@@ -177,7 +181,64 @@ class NVRClient: ObservableObject {
         }
     }
 
+    func startMotionMonitor() {
+        monitorTask?.cancel()
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        monitorTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self = self, self.isLoggedIn else { break }
+                if let req = self.authedRequest("/api/motion-previews?limit=1"),
+                   let (data, _) = try? await URLSession.shared.data(for: req) {
+                    struct Res: Codable { let previews: [NVREvent] }
+                    if let decoded = try? JSONDecoder().decode(Res.self, from: data),
+                       let latest = decoded.previews.first {
+                        if self.lastSeenEventId == 0 {
+                            self.lastSeenEventId = latest.id
+                        } else if latest.id > self.lastSeenEventId {
+                            self.lastSeenEventId = latest.id
+                            self.triggerMotionAlert(latest)
+                        }
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+            }
+        }
+    }
+
+    private func triggerMotionAlert(_ ev: NVREvent) {
+        withAnimation(.spring()) {
+            self.activeBannerEvent = ev
+        }
+        // Native iOS local notification
+        let content = UNMutableNotificationContent()
+        content.title = "🚨 Cảnh báo \(ev.camera_name ?? "Camera")"
+        content.body = ev.message
+        content.sound = .default
+        let req = UNNotificationRequest(identifier: "nvr_ev_\(ev.id)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+
+        // Auto-hide floating banner after 5 seconds
+        Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if self.activeBannerEvent?.id == ev.id {
+                withAnimation(.easeOut) { self.activeBannerEvent = nil }
+            }
+        }
+    }
+
+    func fetchCalendar(cameraId: Int, month: String) async {
+        guard let calReq = authedRequest("/api/recordings/calendar?camera_id=\(cameraId)&month=\(month)"),
+              let (calData, _) = try? await URLSession.shared.data(for: calReq) else { return }
+        struct CalRes: Codable { let video_days: [String]; let motion_days: [String] }
+        if let c = try? JSONDecoder().decode(CalRes.self, from: calData) {
+            self.videoDays = Set(c.video_days)
+            self.motionDays = Set(c.motion_days)
+        }
+    }
+
     func logout() {
+        monitorTask?.cancel()
+        monitorTask = nil
         disconnectP2P()
         token = ""
         isLoggedIn = false

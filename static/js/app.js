@@ -236,7 +236,7 @@ function renderVideoGrid() {
       html += `
         <div class="video-cell ${isSel}" data-cam-id="${cam.id}" onclick="selectCamera(${cam.id})" ondblclick="setGrid(GRID_SIZE===1?4:1, ${cam.id})">
           <img id="liveImg_${cam.id}" src="/api/stream/${cam.id}?token=${encodeURIComponent(TOKEN)}&t=${ts}" alt="${cam.name}" style="object-fit:${VIDEO_FIT};" />
-          <div style="position:absolute;top:6px;left:8px;display:flex;gap:5px;pointer-events:none;">
+          <div class="cell-top-badge" id="topBadge_${cam.id}">
             <span class="pill" style="background:rgba(0,0,0,0.65);color:#fff;font-size:10px;">CH${String(cam.channel).padStart(2,'0')} · ${cam.name}</span>
             ${cam.is_recording ? '<span class="pill pill-red" style="background:rgba(239,68,68,0.85);color:#fff;font-size:10px;">● REC</span>' : ''}
           </div>
@@ -255,6 +255,11 @@ function renderVideoGrid() {
     }
   }
   grid.innerHTML = html;
+  // Auto-hide camera info & REC pill after 3.5 seconds (reappears on hover)
+  clearTimeout(window._liveHudTimer);
+  window._liveHudTimer = setTimeout(() => {
+    document.querySelectorAll('.cell-top-badge').forEach((el) => el.classList.add('hud-hidden'));
+  }, 3500);
 }
 
 function selectCamera(id) {
