@@ -43,21 +43,6 @@ struct LoginView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
-                        Toggle("Kết nối qua P2P (SN / WebRTC)", isOn: $api.useP2P)
-                            .tint(.blue).font(.subheadline.bold())
-
-                        Text("Máy chủ NVR / Signaling").font(.caption).foregroundColor(.gray)
-                        TextField("http://192.168.1.100:8000", text: $api.serverURL)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .padding(11).background(Color(white: 0.12)).cornerRadius(8)
-
-                        if api.useP2P {
-                            Text("Số Serial NVR (P2P SN)").font(.caption).foregroundColor(.gray)
-                            TextField("NVR-PY-XXXXXXXX", text: $api.p2pSN)
-                                .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                                .padding(11).background(Color(white: 0.12)).cornerRadius(8)
-                        }
-
                         Text("Tài khoản").font(.caption).foregroundColor(.gray)
                         TextField("admin", text: $user)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -635,101 +620,66 @@ struct EventsScreen: View {
     }
 }
 
-// MARK: - 5. Full Native Settings (Face ID, P2P, Disks, Record Config, AI, Camera Reboot)
+// MARK: - 5. Full Native Settings Hub (100% Parity with Web UI)
 struct SettingsScreen: View {
     @EnvironmentObject var api: NVRClient
-    @State private var cfgCamId: Int = 0
-    @State private var recMode: String = "continuous"
-    @State private var recCodec: String = "copy"
-    @State private var aiOn: Bool = true
-    @State private var aiPerson: Bool = true
-    @State private var aiVehicle: Bool = true
-    @State private var aiAntiWind: Bool = true
-    @State private var aiPreviewDays: Int = 7
-    @State private var savedNote: String = ""
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Bảo mật iPhone") {
                     Toggle("Đăng nhập bằng Face ID / Touch ID", isOn: $api.faceIDEnabled).tint(.green)
-                }
-
-                Section("Hệ thống NVR & P2P") {
-                    if let s = api.sysInfo {
-                        Text("OS: \(s.os)")
-                        Text(String(format: "CPU: %.1f%% · RAM: %.1f%%", s.cpu_percent, s.ram_percent))
-                        Text("FFmpeg: \(s.ffmpeg_available ? "✓ Sẵn sàng" : "⚠ Chưa có")")
-                    }
-                    Text("Giao thức: \(api.useP2P ? "P2P (SN: \(api.p2pSN))" : "LAN trực tiếp")")
-                    if api.useP2P {
-                        Text("P2P Signaling: \(api.p2pConnected ? "● Online" : "○ Offline")")
-                            .foregroundColor(api.p2pConnected ? .green : .orange)
+                    HStack {
+                        Text("Tài khoản hiện tại")
+                        Spacer()
+                        Text(api.username).foregroundColor(.blue).bold()
                     }
                 }
 
-                Section("Ổ cứng Hệ thống (\(api.disks.count))") {
-                    ForEach(api.disks) { d in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(d.device) (\(d.fstype))").font(.subheadline.bold())
-                            Text("\(d.mountpoint) · \(d.used_human) / \(d.total_human) (\(String(format: "%.0f%%", d.percent)))")
-                                .font(.caption2).foregroundColor(.gray)
-                        }
-                    }
-                }
-
-                Section("Cấu hình Ghi hình & Nén") {
-                    Picker("Chọn Camera", selection: $cfgCamId) {
-                        ForEach(api.cameras) { c in Text("CH\(c.channel) \(c.name)").tag(c.id) }
-                    }
-                    Picker("Chế độ ghi", selection: $recMode) {
-                        Text("Liên tục").tag("continuous")
-                        Text("Chuyển động").tag("motion")
-                        Text("Thủ công").tag("manual")
-                        Text("Tắt ghi").tag("off")
-                    }
-                    Picker("Chuẩn nén", selection: $recCodec) {
-                        Text("Copy gốc (Nhẹ CPU)").tag("copy")
-                        Text("H.265 (Tiết kiệm 50%)").tag("h265")
-                        Text("H.264 (Chuẩn)").tag("h264")
-                    }
-                    Button("Lưu cấu hình ghi hình") {
-                        Task {
-                            await api.saveRecordConfig(cameraId: cfgCamId, mode: recMode, codec: recCodec, crf: 28)
-                            savedNote = "Đã lưu cấu hình ghi hình"
-                        }
-                    }
-                }
-
-                Section("AI Phát hiện & Chống gió/ruồi muỗi") {
-                    Toggle("Bật AI SMD Plus", isOn: $aiOn)
-                    Toggle("Phát hiện Người (Person)", isOn: $aiPerson)
-                    Toggle("Phát hiện Xe cộ (Vehicle)", isOn: $aiVehicle)
-                    Toggle("Chống gió, lá cây & ruồi muỗi", isOn: $aiAntiWind)
-                    Stepper("Lưu xem trước: \(aiPreviewDays) ngày", value: $aiPreviewDays, in: 1...60)
-                    Button("Lưu cấu hình AI") {
-                        Task {
-                            await api.saveAIConfig(cameraId: cfgCamId, enabled: aiOn, person: aiPerson, vehicle: aiVehicle, antiWind: aiAntiWind, previewDays: aiPreviewDays)
-                            savedNote = "Đã lưu cấu hình AI"
-                        }
-                    }
-                }
-
-                if !savedNote.isEmpty {
-                    Section { Text("✓ \(savedNote)").foregroundColor(.green).font(.caption) }
-                }
-
-                Section("Quản lý Camera (\(api.cameras.count))") {
-                    ForEach(api.cameras) { cam in
+                if let s = api.sysInfo {
+                    Section("Trạng thái Đầu ghi NVR") {
                         HStack {
-                            VStack(alignment: .leading) {
-                                Text("CH\(cam.channel) · \(cam.name)").font(.subheadline.bold())
-                                Text("\(cam.protocolType) · \(cam.record_mode)").font(.caption2).foregroundColor(.gray)
-                            }
+                            Text("CPU / RAM")
                             Spacer()
-                            Button("Khởi động lại") { Task { await api.rebootCamera(cameraId: cam.id) } }
-                                .buttonStyle(.bordered).font(.caption2)
+                            Text(String(format: "%.1f%% · %.1f%%", s.cpu_percent, s.ram_percent))
+                                .font(.caption.monospacedDigit()).foregroundColor(.gray)
                         }
+                        HStack {
+                            Text("Camera / Bản ghi")
+                            Spacer()
+                            Text("\(s.camera_count) cam · \(s.recording_count) tệp")
+                                .font(.caption).foregroundColor(.gray)
+                        }
+                        HStack {
+                            Text("FFmpeg Engine")
+                            Spacer()
+                            Text(s.ffmpeg_available ? "✓ Sẵn sàng" : "⚠ Chưa cài")
+                                .font(.caption).foregroundColor(s.ffmpeg_available ? .green : .orange)
+                        }
+                    }
+                }
+
+                Section("Cài đặt NVR (Đồng bộ 100% với Web)") {
+                    NavigationLink(destination: CameraManagementSettingsView()) {
+                        Label("Quản lý Camera (Thêm/Sửa/ONVIF/Reboot)", systemImage: "video.badge.plus")
+                    }
+                    NavigationLink(destination: RecordConfigSettingsView()) {
+                        Label("Cấu hình Ghi hình & Nén (H.265/H.264)", systemImage: "film.stack")
+                    }
+                    NavigationLink(destination: AIConfigSettingsView()) {
+                        Label("AI Phát hiện SMD Plus (Người/Xe/Vùng)", systemImage: "brain.head.profile")
+                    }
+                    NavigationLink(destination: StorageSettingsView()) {
+                        Label("Lưu trữ & Ổ cứng (Disks / Pools)", systemImage: "internaldrive")
+                    }
+                    NavigationLink(destination: P2PSettingsView()) {
+                        Label("Truyền dẫn P2P (WebRTC / SN)", systemImage: "network")
+                    }
+                    NavigationLink(destination: ScheduleSettingsView()) {
+                        Label("Lịch ghi hình 24/7", systemImage: "calendar.badge.clock")
+                    }
+                    NavigationLink(destination: SystemAndUsersSettingsView()) {
+                        Label("Hệ thống, Live HD, Mạng & Tài khoản RBAC", systemImage: "gearshape.2.fill")
                     }
                 }
 
@@ -741,7 +691,6 @@ struct SettingsScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .task {
                 await api.fetchSystemAndDisks()
-                if cfgCamId == 0, let first = api.cameras.first { cfgCamId = first.id }
             }
         }
     }

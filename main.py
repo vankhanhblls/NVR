@@ -282,6 +282,15 @@ def list_cameras(user: Dict[str, Any] = Depends(get_current_user)):
         item = dict(r)
         item["has_password"] = bool(item.get("password"))
         item["password"] = ""  # Never leak encrypted/raw camera password to frontend
+        if item.get("enabled"):
+            health = stream_manager.get_camera_health(item["id"])
+            item["status"] = health["status"]
+            item["last_frame_age_sec"] = health["last_frame_age_sec"]
+            item["reconnect_count"] = health["reconnect_count"]
+        else:
+            item["status"] = "offline"
+            item["last_frame_age_sec"] = None
+            item["reconnect_count"] = 0
         cams.append(item)
     return {"cameras": cams}
 
@@ -335,35 +344,42 @@ def create_camera(cam: CameraIn, user: Dict[str, Any] = Depends(require_perm("ca
 
 @app.put("/api/cameras/{camera_id}")
 def update_camera(camera_id: int, cam: CameraIn, user: Dict[str, Any] = Depends(require_perm("camera_manage"))):
-    with get_db() as conn:
-        existing = conn.execute("SELECT password FROM cameras WHERE id = ?", (camera_id,)).fetchone()
-        enc_pass = encrypt_secret(cam.password) if cam.password else (existing["password"] if existing else "")
-        conn.execute(
-            """UPDATE cameras SET
-            channel=?, name=?, protocol=?, ip=?, port=?, username=?, password=?, rtsp_url=?, sub_rtsp_url=?, p2p_uid=?,
-            enabled=?, record_mode=?, motion_sensitivity=?, ptz_enabled=?, resolution=?, fps=?, is_recording=?
-            WHERE id=?""",
-            (
-                cam.channel,
-                cam.name,
-                cam.protocol.upper(),
-                cam.ip,
-                cam.port,
-                cam.username,
-                enc_pass,
-                cam.rtsp_url or (f"p2p://{cam.p2p_uid}" if cam.p2p_uid else ""),
-                cam.sub_rtsp_url,
-                cam.p2p_uid,
-                cam.enabled,
-                cam.record_mode,
-                cam.motion_sensitivity,
-                cam.ptz_enabled,
-                cam.resolution,
-                cam.fps,
-                1 if (cam.enabled and cam.record_mode != "off") else 0,
-                camera_id,
-            ),
-        )
+    try:
+        with get_db() as conn:
+            existing = conn.execute("SELECT password FROM cameras WHERE id = ?", (camera_id,)).fetchone()
+            if not existing:
+                raise HTTPException(status_code=404, detail="Camera không tồn tại")
+            enc_pass = encrypt_secret(cam.password) if cam.password else existing["password"]
+            conn.execute(
+                """UPDATE cameras SET
+                channel=?, name=?, protocol=?, ip=?, port=?, username=?, password=?, rtsp_url=?, sub_rtsp_url=?, p2p_uid=?,
+                enabled=?, record_mode=?, motion_sensitivity=?, ptz_enabled=?, resolution=?, fps=?, is_recording=?
+                WHERE id=?""",
+                (
+                    cam.channel,
+                    cam.name,
+                    cam.protocol.upper(),
+                    cam.ip,
+                    cam.port,
+                    cam.username,
+                    enc_pass,
+                    cam.rtsp_url or (f"p2p://{cam.p2p_uid}" if cam.p2p_uid else ""),
+                    cam.sub_rtsp_url,
+                    cam.p2p_uid,
+                    cam.enabled,
+                    cam.record_mode,
+                    cam.motion_sensitivity,
+                    cam.ptz_enabled,
+                    cam.resolution,
+                    cam.fps,
+                    1 if (cam.enabled and cam.record_mode != "off") else 0,
+                    camera_id,
+                ),
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Không thể cập nhật camera (trùng kênh?): {e}")
     log_event("camera", f"Đã cập nhật cấu hình camera {cam.name}", camera_id=camera_id, channel=cam.channel, camera_name=cam.name)
     stream_manager.restart_live_hub(camera_id)
     stream_manager.restart_recorder(camera_id)
@@ -734,7 +750,7 @@ def api_list_pools(user: Dict[str, Any] = Depends(get_current_user)):
 
 
 @app.post("/api/storage/pools")
-def api_add_pool(pool: StoragePoolIn, user: Dict[str, Any] = Depends(get_current_user)):
+def api_add_pool(pool: StoragePoolIn, user: Dict[str, Any] = Depends(require_perm("storage_manage"))):
     p = Path(pool.path)
     try:
         p.mkdir(parents=True, exist_ok=True)
@@ -767,7 +783,7 @@ def api_add_pool(pool: StoragePoolIn, user: Dict[str, Any] = Depends(get_current
 
 
 @app.put("/api/storage/pools/{pool_id}")
-def api_update_pool(pool_id: int, pool: StoragePoolIn, user: Dict[str, Any] = Depends(get_current_user)):
+def api_update_pool(pool_id: int, pool: StoragePoolIn, user: Dict[str, Any] = Depends(require_perm("storage_manage"))):
     with get_db() as conn:
         conn.execute(
             """UPDATE storage_pools SET
@@ -901,6 +917,8 @@ def update_settings(data: Dict[str, str], user: Dict[str, Any] = Depends(require
                 "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 (k, str(v)),
             )
+    if "live_quality" in data:
+        stream_manager.restart_all_live_hubs()
     log_event("system", "Đã cập nhật cài đặt hệ thống NVR", severity="info")
     return {"ok": True}
 

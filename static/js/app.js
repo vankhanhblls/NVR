@@ -1271,6 +1271,8 @@ async function loadSystemInfo() {
   document.getElementById('setDeviceName').value = info.settings.device_name || '';
   document.getElementById('setSegDur').value = info.settings.segment_duration_sec || '300';
   document.getElementById('setRetention').value = info.settings.retention_days || '30';
+  const lqEl = document.getElementById('setLiveQuality');
+  if (lqEl) lqEl.value = info.settings.live_quality || 'hd';
   const ffInput = document.getElementById('setFfmpegPath');
   if (ffInput) ffInput.value = info.ffmpeg_path || '';
   const ffVer = document.getElementById('ffmpegVerInfo');
@@ -1288,6 +1290,7 @@ async function saveSystemSettings() {
       device_name: document.getElementById('setDeviceName').value.trim(),
       segment_duration_sec: document.getElementById('setSegDur').value,
       retention_days: document.getElementById('setRetention').value,
+      live_quality: document.getElementById('setLiveQuality')?.value || 'hd',
     },
   });
   loadSystemInfo();

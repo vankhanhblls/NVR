@@ -540,6 +540,14 @@
                 <div class="form-group"><label>Tên đầu ghi (Device Name)</label><input id="setDeviceName" /></div>
                 <div class="form-group"><label>Thời lượng mỗi tệp ghi (giây)</label><input id="setSegDur" type="number" /></div>
                 <div class="form-group"><label>Số ngày lưu giữ tối đa</label><input id="setRetention" type="number" /></div>
+                <div class="form-group">
+                  <label>Chất lượng xem trực tiếp (Live View)</label>
+                  <select id="setLiveQuality">
+                    <option value="sd">Tiêu chuẩn SD (800p - Nhẹ mạng)</option>
+                    <option value="hd" selected>Sắc nét HD (720p/1280px - Khuyên dùng)</option>
+                    <option value="fhd">Siêu nét Full HD (1080p/1920px)</option>
+                  </select>
+                </div>
                 <button class="btn btn-primary" onclick="saveSystemSettings()">Lưu cài đặt</button>
                 <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
                 <div class="form-group">

@@ -40,6 +40,8 @@ final class NativeMJPEGStream: NSObject, ObservableObject, URLSessionDataDelegat
 
     private var session: URLSession?
     private var task: URLSessionDataTask?
+    private var currentURL: URL?
+    private var isStopped: Bool = false
     private var buffer = Data()
     private let soi = Data([0xFF, 0xD8])
     private let eoi = Data([0xFF, 0xD9])
@@ -47,12 +49,18 @@ final class NativeMJPEGStream: NSObject, ObservableObject, URLSessionDataDelegat
     func start(url: URL?) {
         stop()
         guard let url = url else { return }
+        self.currentURL = url
+        self.isStopped = false
+        connect(url: url)
+    }
+
+    private func connect(url: URL) {
         DispatchQueue.main.async {
             self.isConnecting = true
             self.hasError = false
         }
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForRequest = 18
         cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         let sess = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
         self.session = sess
@@ -62,6 +70,7 @@ final class NativeMJPEGStream: NSObject, ObservableObject, URLSessionDataDelegat
     }
 
     func stop() {
+        isStopped = true
         task?.cancel()
         task = nil
         session?.invalidateAndCancel()
@@ -71,7 +80,7 @@ final class NativeMJPEGStream: NSObject, ObservableObject, URLSessionDataDelegat
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         buffer.append(data)
-        if buffer.count > 2_000_000 {
+        if buffer.count > 4_000_000 {
             buffer.removeAll(keepingCapacity: false)
             return
         }
@@ -91,9 +100,17 @@ final class NativeMJPEGStream: NSObject, ObservableObject, URLSessionDataDelegat
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         if let err = error as NSError?, err.code == NSURLErrorCancelled { return }
+        if isStopped { return }
         DispatchQueue.main.async {
             self.isConnecting = false
             self.hasError = true
+        }
+        // Auto-reconnect after 2.5s so live view self-heals on network/server hiccups
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self = self, !self.isStopped, let url = self.currentURL else { return }
+            self.session?.invalidateAndCancel()
+            self.buffer.removeAll(keepingCapacity: false)
+            self.connect(url: url)
         }
     }
 }

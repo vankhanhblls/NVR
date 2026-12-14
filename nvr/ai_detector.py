@@ -224,7 +224,7 @@ class CameraAIAnalyzer:
                 snap_name = f"AI_{obj_type.upper()}_CH{cam['channel']:02d}_{ts}.jpg"
                 snap_path = SNAPSHOT_DIR / snap_name
                 out_buf = io.BytesIO()
-                img.save(out_buf, format="JPEG", quality=78)
+                img.save(out_buf, format="JPEG", quality=88)
                 snap_bytes = out_buf.getvalue()
                 try:
                     snap_path.write_bytes(snap_bytes)
@@ -241,9 +241,11 @@ class CameraAIAnalyzer:
                 )
                 return snap_bytes
 
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=75)
-        return buf.getvalue()
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=88)
+            return buf.getvalue()
+
+        return jpeg_bytes
 
 
 ai_analyzer = CameraAIAnalyzer()

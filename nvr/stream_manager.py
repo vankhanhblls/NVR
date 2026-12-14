@@ -43,6 +43,10 @@ class CameraLiveHub:
         self.cond = threading.Condition()
         self.latest_frame: Optional[bytes] = None
         self.frame_seq: int = 0
+        self.last_frame_at: float = 0.0
+        self.started_at: float = time.time()
+        self.status: str = "connecting"
+        self.reconnect_count: int = 0
         self.stop_ev = threading.Event()
         self.proc: Optional[subprocess.Popen] = None
         self.thread: Optional[threading.Thread] = None
@@ -51,20 +55,27 @@ class CameraLiveHub:
         with self.cond:
             self.latest_frame = jpg
             self.frame_seq += 1
+            self.last_frame_at = time.time()
+            self.status = "online"
             self.cond.notify_all()
+
+    def kill_proc(self):
+        proc = self.proc
+        if proc:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
 
     def stop(self):
         self.stop_ev.set()
-        if self.proc:
-            try:
-                self.proc.terminate()
-                self.proc.wait(timeout=2)
-            except Exception:
-                try:
-                    self.proc.kill()
-                except Exception:
-                    pass
-            self.proc = None
+        self.kill_proc()
+        self.proc = None
+        self.status = "offline"
         with self.cond:
             self.cond.notify_all()
 
@@ -77,8 +88,10 @@ class StreamManager:
         self._recorder_threads: Dict[int, threading.Thread] = {}
         self._recorder_stops: Dict[int, threading.Event] = {}
         self._recorder_procs: Dict[int, subprocess.Popen] = {}
+        self._recorder_meta: Dict[int, Dict[str, Any]] = {}
         self._running = False
         self._retention_thread: Optional[threading.Thread] = None
+        self._watchdog_thread: Optional[threading.Thread] = None
 
     def start(self):
         self._running = True
@@ -86,6 +99,89 @@ class StreamManager:
         self.sync_recorders()
         self._retention_thread = threading.Thread(target=self._retention_loop, daemon=True)
         self._retention_thread.start()
+        self._watchdog_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
+        self._watchdog_thread.start()
+
+    def get_live_quality_profile(self) -> Dict[str, Any]:
+        """Read live_quality from settings ('sd', 'hd', 'fhd'). Defaults to 'hd' for sharp live view."""
+        profile = "hd"
+        try:
+            with get_db() as conn:
+                row = conn.execute("SELECT value FROM settings WHERE key = 'live_quality'").fetchone()
+                if row and row["value"]:
+                    profile = row["value"].strip().lower()
+        except Exception:
+            pass
+        if profile == "fhd":
+            return {"scale": "1920:-2", "qv": "2", "fps": "15", "name": "fhd"}
+        if profile == "sd":
+            return {"scale": "800:-2", "qv": "5", "fps": "10", "name": "sd"}
+        return {"scale": "1280:-2", "qv": "3", "fps": "12", "name": "hd"}
+
+    def get_camera_health(self, camera_id: int) -> Dict[str, Any]:
+        with self._lock:
+            hub = self._live_hubs.get(camera_id)
+        if not hub:
+            return {"status": "offline", "last_frame_age_sec": None, "reconnect_count": 0}
+        now = time.time()
+        age = round(now - hub.last_frame_at, 1) if hub.last_frame_at > 0 else None
+        status = hub.status
+        if age is not None and age > 18.0:
+            status = "reconnecting"
+        return {"status": status, "last_frame_age_sec": age, "reconnect_count": hub.reconnect_count}
+
+    def restart_all_live_hubs(self):
+        with self._lock:
+            old_hubs = list(self._live_hubs.values())
+            self._live_hubs.clear()
+        for hub in old_hubs:
+            hub.stop()
+        self.sync_live_hubs()
+
+    def _watchdog_loop(self):
+        """Monitor all live hubs & recorders; auto-recover any frozen/stalled camera."""
+        while self._running:
+            for _ in range(10):
+                if not self._running:
+                    return
+                time.sleep(1)
+
+            now = time.time()
+            # 1. Watchdog for Live Hubs
+            with self._lock:
+                hubs_snapshot = list(self._live_hubs.items())
+            for cid, hub in hubs_snapshot:
+                if hub.stop_ev.is_set():
+                    continue
+                # If worker thread unexpectedly died, restart hub
+                if hub.thread and not hub.thread.is_alive():
+                    self.restart_live_hub(cid)
+                    continue
+                # If no frame received for >20s (or >25s after startup), kill stalled FFmpeg so worker reconnects
+                ref_time = hub.last_frame_at if hub.last_frame_at > 0 else hub.started_at
+                threshold = 20.0 if hub.last_frame_at > 0 else 25.0
+                if now - ref_time > threshold:
+                    hub.status = "reconnecting"
+                    hub.reconnect_count += 1
+                    hub.started_at = now
+                    hub.kill_proc()
+
+            # 2. Watchdog for Recorders (kill stalled FFmpeg segment exceeding seg_sec + 45s)
+            with self._lock:
+                rec_items = list(self._recorder_meta.items())
+            for cid, meta in rec_items:
+                started = meta.get("started_at", 0)
+                max_dur = meta.get("seg_sec", 300) + 45
+                proc = meta.get("proc")
+                if started > 0 and proc and proc.poll() is None and (now - started > max_dur):
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=2)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
 
     def stop(self):
         self._running = False
@@ -143,6 +239,12 @@ class StreamManager:
             cam["password"] = plain_pass
             url = _inject_credentials(cam["rtsp_url"], cam.get("username", ""), plain_pass)
 
+            if proto == "DEMO" or (url and url.startswith("demo://")):
+                jpg = self.render_demo_frame(cam, width=1280, height=720)
+                hub.publish(jpg)
+                time.sleep(0.15)
+                continue
+
             if proto == "HTTP_MJPEG":
                 for raw_frame in self._http_mjpeg_raw(cam, hub.stop_ev):
                     annotated = ai_analyzer.analyze_and_annotate(cam, raw_frame)
@@ -164,25 +266,28 @@ class StreamManager:
 
             ffmpeg_exe = get_ffmpeg_path()
             if not ffmpeg_exe or not url:
+                hub.status = "offline"
                 hub.publish(self.render_status_frame(f"NO FFMPEG - {cam['name']}", "Kiem tra FFmpeg hoac link RTSP"))
                 time.sleep(3)
                 continue
 
+            qprof = self.get_live_quality_profile()
             cmd = [
                 ffmpeg_exe,
                 "-loglevel", "error",
-                "-fflags", "nobuffer",
+                "-fflags", "nobuffer+discardcorrupt",
                 "-flags", "low_delay",
-                "-analyzeduration", "500000",
-                "-probesize", "500000",
-                "-threads", "1",
+                "-analyzeduration", "1500000",
+                "-probesize", "1500000",
+                "-threads", "2",
                 "-rtsp_transport", "tcp",
+                "-rw_timeout", "10000000",
                 "-i", url,
                 "-f", "image2pipe",
                 "-vcodec", "mjpeg",
-                "-q:v", "7",
-                "-vf", "scale=640:-1",
-                "-r", "8",
+                "-q:v", qprof["qv"],
+                "-vf", f"scale={qprof['scale']}",
+                "-r", qprof["fps"],
                 "pipe:1",
             ]
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -191,11 +296,11 @@ class StreamManager:
             try:
                 buf = b""
                 while not hub.stop_ev.is_set() and self._running:
-                    chunk = proc.stdout.read(8192) if proc.stdout else b""
+                    chunk = proc.stdout.read(16384) if proc.stdout else b""
                     if not chunk:
                         break
                     buf += chunk
-                    if len(buf) > 1_500_000:
+                    if len(buf) > 4_000_000:
                         buf = b""
                         continue
                     # Refresh AI/camera settings every 5s so UI changes apply immediately
@@ -750,8 +855,11 @@ class StreamManager:
             cmd = [
                 ffmpeg_exe,
                 "-y",
+                "-loglevel", "error",
                 "-rtsp_transport",
                 "tcp",
+                "-rw_timeout",
+                "15000000",
                 "-i",
                 _inject_credentials(cam["rtsp_url"], cam.get("username", ""), plain_pass),
                 "-t",
@@ -774,7 +882,15 @@ class StreamManager:
             proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             with self._lock:
                 self._recorder_procs[cam["id"]] = proc
-            proc.wait()
+                self._recorder_meta[cam["id"]] = {"proc": proc, "started_at": time.time(), "seg_sec": seg_sec}
+            try:
+                proc.wait()
+            finally:
+                with self._lock:
+                    if self._recorder_procs.get(cam["id"]) is proc:
+                        self._recorder_procs.pop(cam["id"], None)
+                    if self._recorder_meta.get(cam["id"], {}).get("proc") is proc:
+                        self._recorder_meta.pop(cam["id"], None)
             end_dt = datetime.now()
 
             if out_file.exists() and out_file.stat().st_size > 1024:

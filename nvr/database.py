@@ -177,6 +177,7 @@ def init_db():
             "auto_overwrite": "true",
             "ntp_server": "pool.ntp.org",
             "language": "vi",
+            "live_quality": "hd",
         }
         for k, v in default_settings.items():
             conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
